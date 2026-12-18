@@ -95,7 +95,9 @@ Profile management includes:
 
 - Edit public profile
 - Manage public photos
-- Bio
+- Bio (up to `ProfileTaxonomies.BIO_MAX_LENGTH` = 255 characters, lowered from 500; the editor shows
+  "N of 255". A bio stored before the change is kept and shown in full, and re-sending it unchanged never
+  blocks saving other fields, on client or server; once edited it must fit)
 - Display name
 - Age display controls, where legally/product-wise appropriate
 - Gender/orientation fields

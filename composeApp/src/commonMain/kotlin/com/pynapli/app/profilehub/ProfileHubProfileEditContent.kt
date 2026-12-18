@@ -158,7 +158,12 @@ internal fun ProfileEditContent(
                         value = state.draft.bio,
                         onValueChange = onBioChanged,
                         label = "Bio",
-                        supportingText = "${state.draft.bio.length} of ${ProfileTaxonomies.BIO_MAX_LENGTH}",
+                        // Trimmed, like the limit: a long bio already stored shows in full and only an edit
+                        // that is still over it turns the field red (the input itself is never cut).
+                        supportingText =
+                            "${state.draft.bio.trim().length} of ${ProfileTaxonomies.BIO_MAX_LENGTH}" +
+                                if (state.bioNeedsShortening) ". $BIO_TOO_LONG_MESSAGE" else "",
+                        isError = state.bioNeedsShortening,
                         singleLine = false,
                         minLines = 3,
                     )

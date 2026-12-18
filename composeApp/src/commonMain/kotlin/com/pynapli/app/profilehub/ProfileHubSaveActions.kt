@@ -25,7 +25,7 @@ internal class ProfileHubSaveActions(
         val current = state.value
         if (current.isSaving) return
 
-        val validationError = current.draft.validationError()
+        val validationError = current.draft.validationError(savedBio = current.savedBio)
         if (validationError != null) {
             state.update { it.copy(errorMessage = validationError, feedbackMessage = null) }
             return

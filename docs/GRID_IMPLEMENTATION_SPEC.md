@@ -734,8 +734,9 @@ Do not refetch/rebuild the grid when closing a profile unless the user explicitl
 - Settling within 3 cards of the end calls the list's own `loadMore()` (the grid or Favorites state
   holder), once per list size. The grid's scroll position is not moved by paging; closing returns
   to where the viewer was.
-- Photos inside a pager page change by tapping the left/right half (pips stay); the horizontal
-  swipe belongs to the pager.
+- Photos inside a pager page change by tapping the left/right third (pips stay); the middle third
+  (or the photo, when there is only one) opens the full-screen photo viewer (DESIGN_SPEC "Profile
+  photo viewer"). The horizontal swipe belongs to the pager.
 - Block or hide removes the card from the Grid, Favorites and the cold-start cache and the pager
   moves on to the next person (the previous one at the end; it closes when nobody is left).
   Hide with backfill (plan G2-4, Grindr's hide): the cards after the hidden one move up one slot in

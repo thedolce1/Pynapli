@@ -175,7 +175,10 @@ fun GridProfileBrowser(
     }
 
     @Composable
-    fun OpenProfile(state: ProfileDetailUiState) {
+    fun OpenProfile(
+        state: ProfileDetailUiState,
+        onPhotoViewerClosed: () -> Unit = {},
+    ) {
         ProfileDetailContent(
             state = state,
             onDismiss = profileDetailStateHolder::dismiss,
@@ -208,6 +211,7 @@ fun GridProfileBrowser(
             composer = composer,
             onVerifyToMessage = onVerifyToMessage,
             photosByTap = model != null,
+            onPhotoViewerClosed = onPhotoViewerClosed,
         )
     }
 
@@ -258,6 +262,10 @@ fun GridProfileBrowser(
         val focus = remember { FocusRequester() }
         var selfFocused by remember { mutableStateOf(false) }
         LaunchedEffect(wide) {
+            if (wide) runCatching { focus.requestFocus() }
+        }
+
+        fun refocusPager() {
             if (wide) runCatching { focus.requestFocus() }
         }
 
@@ -324,9 +332,10 @@ fun GridProfileBrowser(
                                 onOpenStore()
                             },
                         )
-                    card.id == profileState.selectedCard?.id -> OpenProfile(profileState)
+                    // The photo viewer took keyboard focus; hand it back so Left/Right/Esc keep working.
+                    card.id == profileState.selectedCard?.id -> OpenProfile(profileState, onPhotoViewerClosed = ::refocusPager)
                     // Passing through: the card's own data, no fetch and no view recorded.
-                    else -> OpenProfile(ProfileDetailUiState(selectedCard = card, isLoading = true))
+                    else -> OpenProfile(ProfileDetailUiState(selectedCard = card, isLoading = true), onPhotoViewerClosed = ::refocusPager)
                 }
             }
         }

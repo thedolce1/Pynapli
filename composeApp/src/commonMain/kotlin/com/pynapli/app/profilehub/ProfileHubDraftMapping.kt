@@ -97,7 +97,8 @@ internal fun ActivitySettingsDraft.toRequest(): UpdateDiscoverySettingsRequestDt
         allowAlbumRequests = allowAlbumRequests,
     )
 
-internal fun ProfileEditDraft.validationError(): String? {
+/** [savedBio] is the bio as loaded (ProfileHubUiState.savedBio): only an edited bio must fit the limit. */
+internal fun ProfileEditDraft.validationError(savedBio: String = ""): String? {
     val cleanName = displayName.trim()
     if (cleanName.length !in 2..32) {
         return "Display name must be 2-32 characters."
@@ -108,8 +109,8 @@ internal fun ProfileEditDraft.validationError(): String? {
         return "Birthdate must use YYYY-MM-DD."
     }
 
-    if (bio.trim().length > ProfileTaxonomies.BIO_MAX_LENGTH) {
-        return "Bio can be up to ${ProfileTaxonomies.BIO_MAX_LENGTH} characters."
+    if (bioNeedsShortening(bio, savedBio)) {
+        return BIO_TOO_LONG_MESSAGE
     }
 
     if (neighborhood.trim().length > ProfileTaxonomies.NEIGHBORHOOD_MAX_LENGTH) {
@@ -142,6 +143,21 @@ private fun selfDescribeError(
     }
     return null
 }
+
+/**
+ * An edited bio over [ProfileTaxonomies.BIO_MAX_LENGTH]. A bio stored before the limit was lowered (500 -> 255)
+ * and left as it is doesn't count: it stays, shows in full and never blocks saving other fields (the server
+ * skips the check for it too). Once the member edits it, it has to fit.
+ */
+internal fun bioNeedsShortening(
+    bio: String,
+    savedBio: String,
+): Boolean {
+    val clean = bio.trim()
+    return clean.length > ProfileTaxonomies.BIO_MAX_LENGTH && clean != savedBio.trim()
+}
+
+internal const val BIO_TOO_LONG_MESSAGE = "Shorten your bio to ${ProfileTaxonomies.BIO_MAX_LENGTH} characters to save it."
 
 internal const val GENDER_REQUIRED_MESSAGE = "Choose your gender. It's needed for filters, Swipe and Playing Tonight."
 

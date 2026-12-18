@@ -4,6 +4,7 @@ import com.pynapli.shared.network.dto.DiscoverySettingsDto
 import com.pynapli.shared.network.dto.ProfileDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
@@ -132,10 +133,27 @@ class ProfileHubDraftMappingTest {
         val base = testProfileDto(displayName = "Alex").toDraft()
 
         assertNull(base.validationError())
-        assertNotNull(base.copy(bio = "x".repeat(501)).validationError())
+        assertNotNull(base.copy(bio = "x".repeat(256)).validationError())
+        assertNull(base.copy(bio = "x".repeat(255)).validationError())
         assertNotNull(base.copy(orientation = "self_describe", orientationDetail = " ").validationError())
         assertNotNull(base.copy(orientation = "self_describe", orientationDetail = "y".repeat(41)).validationError())
         assertNull(base.copy(orientation = "self_describe", orientationDetail = "Sapiosexual").validationError())
+    }
+
+    @Test
+    fun aStoredBioOverTheLimitOnlyCountsOnceItIsEdited() {
+        val legacyBio = "y".repeat(400)
+        val loaded = testProfileDto(bio = legacyBio).toDraft()
+
+        // Unchanged (the editor still sends it): no error, other fields save.
+        assertNull(loaded.validationError(savedBio = legacyBio))
+        assertNull(loaded.copy(displayName = "Alexis").validationError(savedBio = legacyBio))
+        assertFalse(bioNeedsShortening(" $legacyBio ", legacyBio), "whitespace alone is not an edit")
+
+        // Edited but still over: refused with the shorten message until it fits.
+        assertEquals(BIO_TOO_LONG_MESSAGE, loaded.copy(bio = legacyBio.dropLast(1)).validationError(savedBio = legacyBio))
+        assertNull(loaded.copy(bio = "y".repeat(255)).validationError(savedBio = legacyBio))
+        assertEquals("Shorten your bio to 255 characters to save it.", BIO_TOO_LONG_MESSAGE)
     }
 }
 

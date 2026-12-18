@@ -256,11 +256,17 @@ class ProfileService(
         requireProfileMutationRateLimit(userId)
         val current = repository.getMe(userId) ?: throw ProfileException("PROFILE_NOT_FOUND")
         val update =
-            request.keepingUnsent(current.profile).toProfileUpdate(clock, storedDisplayName = current.profile.displayName).copy(
-                // S2-4c: the repository decides the gender lock in its transaction, on what it reads there.
-                genderProvided = request.gender != null,
-                genderSourceHint = request.genderSource,
-            )
+            request
+                .keepingUnsent(current.profile)
+                .toProfileUpdate(
+                    clock,
+                    storedDisplayName = current.profile.displayName,
+                    storedBio = current.profile.bio,
+                ).copy(
+                    // S2-4c: the repository decides the gender lock in its transaction, on what it reads there.
+                    genderProvided = request.gender != null,
+                    genderSourceHint = request.genderSource,
+                )
 
         // PROFILE_SETTINGS_SPEC: high-sensitivity lifestyle terms are age-gated,
         // mirroring the filter-side gate in SavedGridFilterService/deck requests.

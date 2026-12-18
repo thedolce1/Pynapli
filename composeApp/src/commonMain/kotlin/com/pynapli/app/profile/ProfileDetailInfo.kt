@@ -18,12 +18,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -55,9 +59,62 @@ import com.pynapli.shared.profile.ProfileTaxonomies
 import com.pynapli.shared.profile.inCommonTags
 
 @Composable
-internal fun ProfileFacts(profileState: ProfileDetailUiState) {
+internal fun ProfileFacts(
+    profileState: ProfileDetailUiState,
+    onOpenLinkedPartner: (GridLinkedPartnerUi) -> Unit = {},
+) {
     val card = profileState.selectedCard ?: return
     val profile = profileState.profile ?: return
+    val viewerTags = profileState.viewerTags
+    // G3-A: the tags the viewer shares come first and are marked "in common". Only what the server
+    // sent is reordered; nothing is added, so any lifestyle gating stays exactly as it was.
+    val rows =
+        remember(profile, viewerTags) {
+            lifestyleRows(profile.experienceLevel, profile.lifestyleTags, profile.boundaries, viewerTags)
+        }
+    val into = remember(rows) { intoTags(rows) }
+    val boundaryRows = remember(rows) { rows.filter { it.label in boundaryRowLabels } }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        profile.bio?.takeIf { it.isNotBlank() }?.let { bio ->
+            Text(
+                text = bio,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.testTag(ProfileDetailTags.BIO),
+            )
+        }
+
+        if (into.isNotEmpty()) {
+            IntoSection(into)
+        }
+
+        if (boundaryRows.isNotEmpty()) {
+            LifestyleFactRows(boundaryRows, Modifier.testTag(ProfileDetailTags.BOUNDARIES))
+        }
+
+        LinkedPartnerSection(
+            linkedPartner = profile.linkedPartner,
+            cardLinkedPartner = card.linkedPartner,
+            onOpenLinkedPartner = onOpenLinkedPartner,
+        )
+
+        MoreAboutMe(profileState = profileState, rows = rows)
+    }
+}
+
+/** "More about me": the chips, experience and logistics/intent tags, collapsed until tapped. */
+@Composable
+private fun MoreAboutMe(
+    profileState: ProfileDetailUiState,
+    rows: List<LifestyleFactRow>,
+) {
+    val card = profileState.selectedCard ?: return
+    val profile = profileState.profile ?: return
+    var expanded by remember(profileState.profile?.userId) { mutableStateOf(false) }
     val chips =
         remember(profile, card.linkedPartner) {
             buildList {
@@ -73,8 +130,6 @@ internal fun ProfileFacts(profileState: ProfileDetailUiState) {
             }.distinct()
         }
     val viewerTags = profileState.viewerTags
-    // G3-A: the tags the viewer shares come first and are marked "in common". Only what the server
-    // sent is reordered; nothing is added, so any lifestyle gating stays exactly as it was.
     val tagChips =
         remember(profile, viewerTags) {
             val shared = inCommonTags(viewerTags, profile.toProfileTagSet())
@@ -82,62 +137,122 @@ internal fun ProfileFacts(profileState: ProfileDetailUiState) {
             val intents = shared.intents.map { match -> ProfileTagChip(intentLabel(match.token), match.inCommon) }
             (logistics + intents).sortedBy { !it.inCommon }
         }
-    val lifestyleRows =
-        remember(profile, viewerTags) {
-            lifestyleRows(profile.experienceLevel, profile.lifestyleTags, profile.boundaries, viewerTags)
-        }
+    val experienceRows = remember(rows) { rows.filter { it.label == LifestyleGroup.Experience.label } }
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().testTag(ProfileDetailTags.MORE_ABOUT),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        profile.bio?.takeIf { it.isNotBlank() }?.let { bio ->
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .clip(PynapliShape.CardShape)
+                    .handCursor()
+                    .clickable(role = Role.Button) { expanded = !expanded }
+                    .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                    .testTag(ProfileDetailTags.MORE_ABOUT_HEADER)
+                    .padding(vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
             Text(
-                text = bio,
+                text = "More about me",
                 color = MaterialTheme.colorScheme.onSurface,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = if (expanded) "Hide" else "Show",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelLarge,
             )
         }
-
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            chips.forEach { label ->
-                PynapliPill(
-                    text = label,
-                    selected = false,
-                    leading =
-                        if (label == "Linked") {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.Person,
-                                    contentDescription = null,
-                                    tint = PynapliColors.Accent,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                )
-            }
-        }
-
-        if (lifestyleRows.isNotEmpty()) {
-            LifestyleFacts(lifestyleRows)
-        }
-
-        if (tagChips.isNotEmpty()) {
+        if (expanded) {
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                tagChips.forEach { chip ->
-                    ProfileTagPill(text = chip.label, inCommon = chip.inCommon)
+                chips.forEach { label ->
+                    PynapliPill(
+                        text = label,
+                        selected = false,
+                        leading =
+                            if (label == "Linked") {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Filled.Person,
+                                        contentDescription = null,
+                                        tint = PynapliColors.Accent,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                    )
                 }
+            }
+            if (experienceRows.isNotEmpty()) {
+                LifestyleFactRows(experienceRows)
+            }
+            if (tagChips.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    tagChips.forEach { chip ->
+                        ProfileTagPill(text = chip.label, inCommon = chip.inCommon)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val intoRowLabels = listOf(LifestyleGroup.Swap, LifestyleGroup.Room, LifestyleGroup.Other).map { it.label }
+private val boundaryRowLabels = BoundaryStance.entries.map { it.label }
+
+/** How many "Into" tags show before the "Show all" pill. */
+internal const val INTO_COLLAPSED_COUNT = 10
+
+/** The Swap, Room and Other tags of [rows] (not experience, not boundaries), in-common ones first. */
+internal fun intoTags(rows: List<LifestyleFactRow>): List<ProfileTagChip> =
+    rows
+        .filter { it.label in intoRowLabels }
+        .flatMap { row -> row.values.map { ProfileTagChip(it, it in row.inCommon) } }
+        .sortedBy { !it.inCommon }
+
+/** "Into": the person's lifestyle tags, the first [INTO_COLLAPSED_COUNT] until "Show all" is tapped. */
+@Composable
+internal fun IntoSection(tags: List<ProfileTagChip>) {
+    var showAll by remember(tags) { mutableStateOf(false) }
+    val shown = if (showAll) tags else tags.take(INTO_COLLAPSED_COUNT)
+    Column(
+        modifier = Modifier.fillMaxWidth().testTag(ProfileDetailTags.INTO),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "Into",
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            shown.forEach { chip -> ProfileTagPill(text = chip.label, inCommon = chip.inCommon) }
+            if (!showAll && tags.size > INTO_COLLAPSED_COUNT) {
+                PynapliPill(
+                    text = "Show all",
+                    selected = false,
+                    onClick = { showAll = true },
+                    modifier = Modifier.testTag(ProfileDetailTags.INTO_SHOW_ALL),
+                )
             }
         }
     }
@@ -162,7 +277,7 @@ internal data class LifestyleFactRow(
 )
 
 /** A logistics or intent chip on the profile, and whether the viewer shares it. */
-private data class ProfileTagChip(
+internal data class ProfileTagChip(
     val label: String,
     val inCommon: Boolean,
 )
@@ -241,17 +356,14 @@ internal fun lifestyleRows(
     }
 
 @Composable
-private fun LifestyleFacts(rows: List<LifestyleFactRow>) {
+private fun LifestyleFactRows(
+    rows: List<LifestyleFactRow>,
+    modifier: Modifier = Modifier,
+) {
     Column(
-        modifier = Modifier.fillMaxWidth().testTag(ProfileDetailTags.LIFESTYLE),
+        modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text(
-            text = "Lifestyle",
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
         rows.forEach { row ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -321,6 +433,7 @@ internal fun LinkedPartnerSection(
         modifier =
             Modifier
                 .fillMaxWidth()
+                .testTag(ProfileDetailTags.PARTNER)
                 .clip(PynapliShape.CardShape)
                 .handCursor()
                 .clickable { onOpenLinkedPartner(partner) }

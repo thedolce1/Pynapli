@@ -65,7 +65,9 @@ object ProfileTaxonomies {
     /** Display label for a stored key; orientation self-describe renders its custom label upstream. */
     fun orientationLabel(key: String): String? = orientationOptions.firstOrNull { it.key == key }?.label
 
-    const val BIO_MAX_LENGTH = 500
+    // Lowered from 500 (founder, 2026-12). Bios already stored over it are kept and shown in full;
+    // only a new or edited bio must fit, so re-sending a stored one unchanged never blocks a save.
+    const val BIO_MAX_LENGTH = 255
     const val SELF_DESCRIBE_MAX_LENGTH = 40
 
     // User-declared neighborhood / area label (e.g. "Mission", "Soho"). Short by design —

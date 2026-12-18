@@ -47,6 +47,22 @@ message is a candidate follow-up if analytics show it matters.
       app); no CSP violations in the console; Browse shows that place's Grid. With the URL unset
       the sheet is search-only.
 
+## Profile photo viewer (any one browser)
+
+- [ ] Profile layout order: hero photo (name, age, badges, distance on it), bio, Into,
+      boundaries row, partner card (linked members), "More about me" collapsed.
+- [ ] Click the hero: the viewer opens on the same photo, full window, black.
+- [ ] Grid pager (full-screen profile): the middle third of the photo opens the viewer; the left
+      and right thirds change photo.
+- [ ] Left/Right arrows change photo in the viewer.
+- [ ] Ctrl+wheel and trackpad pinch zoom between 1x and 4x.
+- [ ] Double-click zooms to 2.5x; double-click again resets to 1x.
+- [ ] Drag pans only when zoomed, and stops at the photo's edge.
+- [ ] Esc closes the viewer; the hero is on the last photo viewed.
+- [ ] After closing on the Grid pager, Left/Right arrows page people again.
+- [ ] Message in the viewer opens the chat (Grid: focuses the composer); the button is absent when
+      the profile can't be messaged.
+
 ## Per-browser smoke (each of Firefox / Safari / Edge, ~5 minutes each)
 
 - [ ] App loads to Sign in (boot mark → auth screen, no blank page / console errors).
