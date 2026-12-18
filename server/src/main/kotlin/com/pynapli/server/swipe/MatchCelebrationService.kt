@@ -1,6 +1,8 @@
 package com.pynapli.server.swipe
 
 import com.pynapli.server.media.MediaAssetUrlResolver
+import com.pynapli.server.media.MediaImageResolver
+import com.pynapli.server.media.forAssetsOrOriginals
 import com.pynapli.shared.network.dto.MarkMatchesCelebratedRequestDto
 import com.pynapli.shared.network.dto.MarkMatchesCelebratedResponseDto
 import com.pynapli.shared.network.dto.MatchCelebrationDto
@@ -24,6 +26,8 @@ class MatchCelebrationService(
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     // P-8: a together match's moment names the couple's group with the target (only to a member of it).
     private val psyncGroupConversationLookup: com.pynapli.server.messaging.PsyncGroupConversationLookup? = null,
+    // Every photo here is a public profile photo shown at most 132 dp: the Grid thumbnail when ready.
+    private val mediaImages: MediaImageResolver? = null,
 ) {
     suspend fun listUncelebrated(viewerUserId: UUID): MatchCelebrationsResponseDto {
         val since = clock.instant().minus(CELEBRATION_WINDOW)
@@ -32,7 +36,10 @@ class MatchCelebrationService(
             repository
                 .listUncelebrated(viewerUserId, since, MAX_UNCELEBRATED)
                 .filterNot { rules?.hidesAct(it.otherUserId, it.createdAt) == true }
-        val viewerPhotoUrl = repository.firstProfilePhoto(viewerUserId)?.let { mediaAssetUrlResolver?.publicContentUrl(it) }
+        val viewerPhotoId = repository.firstProfilePhoto(viewerUserId)
+        // One readiness lookup for the whole response (pair photos are among the records).
+        val images = mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, records.map { it.otherPhotoMediaAssetId } + viewerPhotoId)
+        val viewerPhotoUrl = images.tile(viewerPhotoId)?.url
         if (records.isEmpty()) return MatchCelebrationsResponseDto(viewerPhotoUrl = viewerPhotoUrl)
         val byOther = records.associateBy { it.otherUserId }
         // A Psync together match is two canonical matches for the target (one per partner): one moment.
@@ -61,12 +68,12 @@ class MatchCelebrationService(
                     matchId = record.matchId.toString(),
                     matchedUserId = record.otherUserId.toString(),
                     matchedDisplayName = record.otherDisplayName,
-                    matchedPhotoUrl = record.otherPhotoMediaAssetId?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
+                    matchedPhotoUrl = images.tile(record.otherPhotoMediaAssetId)?.url,
                     viewerPhotoUrl = viewerPhotoUrl,
                     pairMatchId = pair?.matchId?.toString(),
                     pairUserId = pair?.otherUserId?.toString(),
                     pairDisplayName = pair?.otherDisplayName,
-                    pairPhotoUrl = pair?.otherPhotoMediaAssetId?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
+                    pairPhotoUrl = images.tile(pair?.otherPhotoMediaAssetId)?.url,
                     createdAt = record.createdAt.toString(),
                     conversationId = psyncGroupConversationLookup?.findFor(viewerUserId, record.otherUserId)?.toString(),
                 )

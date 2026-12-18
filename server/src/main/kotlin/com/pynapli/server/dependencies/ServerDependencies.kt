@@ -318,6 +318,7 @@ class ServerDependencies(
                     hiddenProfileRepository = core.hiddenProfileRepository,
                     contactBlockVisibility = core.contactBlockVisibility,
                     presenceVisibility = core.presenceVisibility,
+                    mediaImages = media.mediaImageResolver,
                 )
             // After the travel directory has loaded (commerceTravel): venue city labels come from it.
             val tonightVenues =
@@ -471,6 +472,7 @@ class ServerDependencies(
                     destinationReachPolicy = commerceTravel.destinationReachPolicy,
                     rateLimitService = core.rateLimitService,
                     hiddenProfileRepository = core.hiddenProfileRepository,
+                    mediaImages = media.mediaImageResolver,
                 )
             val adminUserLookupService =
                 AdminUserLookupService(
@@ -541,6 +543,7 @@ class ServerDependencies(
                         }
                     },
                     checkInHooks = tonightCheckIns,
+                    mediaImages = media.mediaImageResolver,
                     rateLimitService = core.rateLimitService,
                     activityService = activityService,
                 )
@@ -613,6 +616,7 @@ class ServerDependencies(
                     contactBlockTokens = core.contactBlockTokens,
                     contactBlockVisibility = core.contactBlockVisibility,
                     destinationReachPolicy = commerceTravel.destinationReachPolicy,
+                    mediaImages = media.mediaImageResolver,
                 )
             val swipe =
                 buildSwipeDependencies(

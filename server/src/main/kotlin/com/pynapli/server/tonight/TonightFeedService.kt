@@ -5,7 +5,7 @@ import com.pynapli.server.discovery.discoveryFiltersFrom
 import com.pynapli.server.distance.CoarseLocation
 import com.pynapli.server.grid.GridViewerTrustRepository
 import com.pynapli.server.media.MediaAssetUrlResolver
-import com.pynapli.server.media.MediaImageSet
+import com.pynapli.server.media.MediaImageResolver
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.safety.BlockRepository
 import com.pynapli.server.safety.HiddenProfileRepository
@@ -33,7 +33,7 @@ import java.util.UUID
 class TonightFeedService(
     private val repository: TonightFeedRepository,
     presenceService: PresenceService? = null,
-    private val mediaAssetUrlResolver: MediaAssetUrlResolver? = null,
+    mediaAssetUrlResolver: MediaAssetUrlResolver? = null,
     blockRepository: BlockRepository? = null,
     hiddenProfileRepository: HiddenProfileRepository? = null,
     private val clock: Clock = Clock.systemUTC(),
@@ -48,6 +48,8 @@ class TonightFeedService(
     private val rateLimitService: com.pynapli.server.safety.RateLimitService? = null,
     // SEC-7 (#16): the Grid's presence gate for a together partner's dot (core.presenceVisibility). Null: no partner dot.
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
+    // Row, partner-mini and bubble photos: the Grid thumbnail when ready (TonightRowVisibility.imagesFor).
+    mediaImages: MediaImageResolver? = null,
 ) {
     // Exclusions and DTO mapping, shared with the venue roster (T4b) so the two can't drift.
     private val rowVisibility =
@@ -58,6 +60,7 @@ class TonightFeedService(
             hiddenProfileRepository = hiddenProfileRepository,
             contactBlockVisibility = contactBlockVisibility,
             partnerPresenceVisibility = presenceVisibility,
+            mediaImages = mediaImages,
         )
 
     suspend fun feed(
@@ -141,12 +144,14 @@ class TonightFeedService(
         // T1: each row's map placement (zone centre, or city point for "Just my city"), from rows that
         // already passed every rule above; owners hiding distance get none and stay list-only.
         val placements = visibleRows.associate { row -> row.sessionId to TonightMapBubbles.placementFor(row) }
-        val items = rowVisibility.toItems(visibleRows, exclusions, placements, withLocation = true)
+        // One photo lookup for the list and the bubbles.
+        val images = rowVisibility.imagesFor(visibleRows)
+        val items = rowVisibility.toItems(visibleRows, exclusions, placements, withLocation = true, images = images)
 
         val bubbles =
             TonightMapBubbles.bubblesFor(
                 placed = visibleRows.mapNotNull { row -> placements[row.sessionId]?.let { row to it } },
-                images = MediaImageSet.originalsOnly(mediaAssetUrlResolver),
+                images = images,
             )
 
         return TonightFeedResponseDto(items = items, bubbles = bubbles, viewerPhotoVerified = viewerMatch.viewerPhotoVerified)

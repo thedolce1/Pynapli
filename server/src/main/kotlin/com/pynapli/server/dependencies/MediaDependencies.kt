@@ -107,23 +107,6 @@ internal fun buildMediaDependencies(
         } else {
             null
         }
-    // CDN signed-URL factory for the "cdn" delivery path (gcs storage only). Built only when
-    // the CDN base URL + key name + key are all configured; otherwise delivery falls back to
-    // direct GCS V4 signed URLs below.
-    val cdnSignedUrlFactory =
-        if (config.mediaStorageProvider.equals("gcs", ignoreCase = true) &&
-            config.mediaDeliveryProvider.equals("cdn", ignoreCase = true) &&
-            !config.mediaCdnBaseUrl.isNullOrBlank() &&
-            !config.mediaCdnSigningKeyName.isNullOrBlank() &&
-            !config.mediaCdnSigningKeyBase64Url.isNullOrBlank()
-        ) {
-            CdnSignedUrlFactory(
-                keyName = config.mediaCdnSigningKeyName,
-                base64UrlKey = config.mediaCdnSigningKeyBase64Url,
-            )
-        } else {
-            null
-        }
     // SEC-3 finding 9: local media URLs are HMAC-signed with a per-process key; the local routes
     // refuse anything unsigned, so the demo tunnel no longer exposes every asset id.
     val localMediaUrlSigner =
@@ -141,18 +124,7 @@ internal fun buildMediaDependencies(
                     churnUrls = config.mediaLocalUrlChurn,
                     urlSigner = localMediaUrlSigner,
                 )
-            "gcs" ->
-                if (cdnSignedUrlFactory != null) {
-                    CdnMediaAssetUrlResolver(
-                        cdnBaseUrl = config.mediaCdnBaseUrl!!,
-                        signedUrlFactory = cdnSignedUrlFactory,
-                    )
-                } else {
-                    GcsV4MediaAssetUrlResolver(
-                        storageBucket = config.mediaStorageBucket,
-                        signedUrlFactory = gcsSignedUrlFactory!!,
-                    )
-                }
+            "gcs" -> gcsMediaAssetUrlResolver(config, gcsSignedUrlFactory!!)
 
             else -> null
         }
@@ -285,6 +257,29 @@ internal fun buildMediaDependencies(
         thumbnailWorker = thumbnails?.worker,
         localMediaUrlSigner = localMediaUrlSigner,
         mediaObjectDeleter = mediaObjectDeleter,
+    )
+}
+
+/**
+ * Download URLs for gcs storage: direct GCS V4 signed URLs, unless delivery is "cdn" and the CDN base
+ * URL, key name and key are all set; then only the public renditions (Grid thumbnail, card) go through
+ * Cloud CDN and everything else stays direct (see [CdnMediaAssetUrlResolver] for why).
+ */
+internal fun gcsMediaAssetUrlResolver(
+    config: ServerConfig,
+    gcsSignedUrlFactory: GcsV4SignedUrlFactory,
+): MediaAssetUrlResolver {
+    val direct = GcsV4MediaAssetUrlResolver(storageBucket = config.mediaStorageBucket, signedUrlFactory = gcsSignedUrlFactory)
+    val cdnBaseUrl = config.mediaCdnBaseUrl?.takeIf { it.isNotBlank() }
+    val keyName = config.mediaCdnSigningKeyName?.takeIf { it.isNotBlank() }
+    val key = config.mediaCdnSigningKeyBase64Url?.takeIf { it.isNotBlank() }
+    if (!config.mediaDeliveryProvider.equals("cdn", ignoreCase = true) || cdnBaseUrl == null || keyName == null || key == null) {
+        return direct
+    }
+    return CdnMediaAssetUrlResolver(
+        cdnBaseUrl = cdnBaseUrl,
+        signedUrlFactory = CdnSignedUrlFactory(keyName = keyName, base64UrlKey = key),
+        direct = direct,
     )
 }
 

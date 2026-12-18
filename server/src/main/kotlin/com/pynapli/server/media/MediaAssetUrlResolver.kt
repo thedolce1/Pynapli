@@ -7,14 +7,15 @@ interface MediaAssetUrlResolver {
     fun publicContentUrl(mediaAssetId: UUID): String?
 
     /**
-     * The grid thumbnail (MediaThumbnails) of an asset, signed the same way as [publicContentUrl].
+     * The grid thumbnail (MediaThumbnails) of an asset: a public rendition, so the CDN resolver may
+     * serve it through Cloud CDN while [publicContentUrl] stays a direct signed URL.
      * Only [MediaImageSet] calls it, and only for assets whose thumbnail is ready and still eligible.
      * Null where a resolver has no thumbnail route.
      */
     fun thumbnailContentUrl(mediaAssetId: UUID): String? = null
 
     /**
-     * The card-size rendition (MediaCardRenditions, S2-5b), signed the same way as [publicContentUrl].
+     * The card-size rendition (MediaCardRenditions, S2-5b): a public rendition, like [thumbnailContentUrl].
      * Only [MediaImageSet.card] (and the Psync URL refresh, for a card URL it already issued) calls it,
      * and only for assets whose card was ready and eligible. Null where a resolver has no card route.
      */
@@ -103,37 +104,31 @@ class GcsV4MediaAssetUrlResolver(
 }
 
 /**
- * Production download resolver that serves media through a **Cloud CDN**-backed bucket via a
- * short-lived Cloud CDN signed URL (see [CdnSignedUrlFactory]). The asset is reached at
- * `{cdnBaseUrl}/{mediaObjectKey}` so the edge caches it; the signature, not the path, is the access
- * gate, and callers still gate *who* receives a URL (e.g. private-album grant checks). Prefer this
- * over [GcsV4MediaAssetUrlResolver] when a CDN is provisioned, for cheaper, lower-latency delivery.
+ * Production download resolver for `PYNAPLI_MEDIA_DELIVERY_PROVIDER=cdn`: the Grid thumbnail and the
+ * card rendition, and nothing else, are served at `{cdnBaseUrl}/{objectKey}` with a short-lived Cloud
+ * CDN signed URL (see [CdnSignedUrlFactory]). Everything else, originals of every kind included,
+ * delegates to [direct] (a GCS V4 signed URL), and so does any method the interface gains later.
+ *
+ * Why so narrow: Cloud CDN caches the response to any validly signed request whatever the object's
+ * `Cache-Control` says (even `private, no-store`), so a CDN-signed private object (an original, a
+ * private album or chat photo, a selfie, a video) could stay at the edge after its owner deletes it.
+ * [cdnSign] refuses any key [MediaCachePolicy] does not call a public rendition.
  */
 class CdnMediaAssetUrlResolver(
     cdnBaseUrl: String,
     private val signedUrlFactory: CdnSignedUrlFactory,
+    private val direct: MediaAssetUrlResolver,
     private val ttl: Duration = Duration.ofMinutes(15),
-) : MediaAssetUrlResolver {
+) : MediaAssetUrlResolver by direct {
     private val normalizedBaseUrl = cdnBaseUrl.trimEnd('/')
 
-    override fun publicContentUrl(mediaAssetId: UUID): String =
-        signedUrlFactory
-            .sign(
-                baseUrl = "$normalizedBaseUrl/${mediaObjectKey(mediaAssetId)}",
-                ttl = ttl,
-            ).url
+    override fun thumbnailContentUrl(mediaAssetId: UUID): String = cdnSign(mediaThumbnailObjectKey(mediaAssetId))
 
-    override fun thumbnailContentUrl(mediaAssetId: UUID): String =
-        signedUrlFactory
-            .sign(
-                baseUrl = "$normalizedBaseUrl/${mediaThumbnailObjectKey(mediaAssetId)}",
-                ttl = ttl,
-            ).url
+    override fun cardContentUrl(mediaAssetId: UUID): String = cdnSign(mediaCardObjectKey(mediaAssetId))
 
-    override fun cardContentUrl(mediaAssetId: UUID): String =
-        signedUrlFactory
-            .sign(
-                baseUrl = "$normalizedBaseUrl/${mediaCardObjectKey(mediaAssetId)}",
-                ttl = ttl,
-            ).url
+    /** The only path to the CDN signer: a public rendition key, or a refusal. */
+    internal fun cdnSign(objectKey: String): String {
+        require(MediaCachePolicy.forObjectKey(objectKey) == MediaCachePolicy.PUBLIC_RENDITION) { "Only public renditions may be CDN-signed" }
+        return signedUrlFactory.sign(baseUrl = "$normalizedBaseUrl/$objectKey", ttl = ttl).url
+    }
 }

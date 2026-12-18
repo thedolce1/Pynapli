@@ -48,6 +48,7 @@ internal fun buildMessagingDependencies(
     contactBlockTokens: com.pynapli.server.contactblocks.ContactBlockTokens,
     contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
+    mediaImages: com.pynapli.server.media.MediaImageResolver? = null,
 ): MessagingDependencies {
     val messagingService =
         MessagingService(
@@ -68,6 +69,7 @@ internal fun buildMessagingDependencies(
             unmatchLookup =
                 com.pynapli.server.swipe
                     .JdbcUnmatchLookup(dataSource),
+            mediaImages = mediaImages,
         )
     val messageModerationService =
         MessageModerationService(

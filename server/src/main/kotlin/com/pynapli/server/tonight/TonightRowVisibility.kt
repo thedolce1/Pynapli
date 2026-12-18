@@ -4,6 +4,9 @@ import com.pynapli.server.contactblocks.ContactBlockVisibility
 import com.pynapli.server.distance.toPublicDistanceLabel
 import com.pynapli.server.distance.toPublicDistanceMeters
 import com.pynapli.server.media.MediaAssetUrlResolver
+import com.pynapli.server.media.MediaImageResolver
+import com.pynapli.server.media.MediaImageSet
+import com.pynapli.server.media.forAssetsOrOriginals
 import com.pynapli.server.presence.PresenceService
 import com.pynapli.server.presence.PresenceVisibility
 import com.pynapli.server.safety.BlockRepository
@@ -36,7 +39,18 @@ internal class TonightRowVisibility(
     private val hiddenProfileRepository: HiddenProfileRepository?,
     private val contactBlockVisibility: ContactBlockVisibility?,
     private val partnerPresenceVisibility: PresenceVisibility? = null,
+    private val mediaImages: MediaImageResolver? = null,
 ) {
+    /**
+     * One readiness lookup for every photo of [rows] (session photo, owner, partner). Each is a public
+     * profile photo shown at most 44 dp (row, partner mini, map bubble): callers use [MediaImageSet.tile].
+     */
+    suspend fun imagesFor(rows: List<TonightFeedRow>): MediaImageSet =
+        mediaImages.forAssetsOrOriginals(
+            mediaAssetUrlResolver,
+            rows.flatMap { listOf(it.photoMediaAssetId, it.ownerThumbnailMediaAssetId, it.partnerThumbnailMediaAssetId) },
+        )
+
     /** The viewer's identity exclusions, resolved once per request. */
     suspend fun exclusionsFor(viewerUserId: UUID): TonightViewerExclusions {
         val hiddenFromViewer = contactBlockVisibility?.hiddenFrom(viewerUserId).orEmpty()
@@ -78,13 +92,15 @@ internal class TonightRowVisibility(
 
     /**
      * Maps rows that already passed [visible] to DTOs. [placements] (session id to placement) is used
-     * only when [withLocation]; without it every distance, zone and bubble key is null.
+     * only when [withLocation]; without it every distance, zone and bubble key is null. [images] comes
+     * from [imagesFor] over the same rows.
      */
     suspend fun toItems(
         rows: List<TonightFeedRow>,
         exclusions: TonightViewerExclusions,
         placements: Map<UUID, TonightPlacement?>,
         withLocation: Boolean,
+        images: MediaImageSet,
     ): List<TonightFeedItemDto> {
         if (rows.isEmpty()) return emptyList()
         // Resolve online for every surfaced owner + (non-excluded) partner in one call.
@@ -108,13 +124,12 @@ internal class TonightRowVisibility(
                 intent = row.intent,
                 hostMode = row.hostMode,
                 note = row.note,
-                photoUrl = row.photoMediaAssetId?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
+                photoUrl = images.tile(row.photoMediaAssetId)?.url,
                 person =
                     TonightFeedPersonDto(
                         userId = row.ownerUserId.toString(),
                         displayName = row.ownerDisplayName,
-                        thumbnailUrl =
-                            row.ownerThumbnailMediaAssetId?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
+                        thumbnailUrl = images.tile(row.ownerThumbnailMediaAssetId)?.url,
                         online = row.ownerUserId in onlineIds,
                         // T1: for a "Just my city" row this is the distance to the CITY point (the
                         // repository measures every row from where it is placed), named as an area.
@@ -126,12 +141,12 @@ internal class TonightRowVisibility(
                     ),
                 linkedPartner =
                     if (partnerVisible) {
+                        val partnerPhoto = images.tile(row.partnerThumbnailMediaAssetId)
                         LinkedPartnerMiniDto(
                             userId = row.partnerUserId.toString(),
                             displayName = row.partnerDisplayName,
-                            thumbnailUrl =
-                                row.partnerThumbnailMediaAssetId
-                                    ?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
+                            thumbnailUrl = partnerPhoto?.url,
+                            thumbnailCacheKey = partnerPhoto?.cacheKey,
                             online = row.partnerUserId in partnerOnlineIds,
                             // Only inside the shown mini: an excluded partner takes these with it.
                             age = row.partnerAge,

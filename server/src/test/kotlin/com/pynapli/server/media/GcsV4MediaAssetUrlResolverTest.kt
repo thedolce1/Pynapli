@@ -98,7 +98,12 @@ class GcsV4MediaAssetUrlResolverTest {
                 base64UrlKey = Base64.getUrlEncoder().encodeToString(ByteArray(16) { (it + 1).toByte() }),
                 clock = fixedClock,
             )
-        val resolver = CdnMediaAssetUrlResolver(cdnBaseUrl = "https://cdn.pynapli.test/", signedUrlFactory = cdnFactory)
+        val resolver =
+            CdnMediaAssetUrlResolver(
+                cdnBaseUrl = "https://cdn.pynapli.test/",
+                signedUrlFactory = cdnFactory,
+                direct = GcsV4MediaAssetUrlResolver(storageBucket = "pynapli-prod-media", signedUrlFactory = factory),
+            )
         val assetId = UUID.fromString("11111111-2222-3333-4444-555555555555")
 
         val url = resolver.cardContentUrl(assetId)

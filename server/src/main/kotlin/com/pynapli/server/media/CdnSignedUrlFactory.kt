@@ -10,8 +10,8 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Produces Google **Cloud CDN** signed URLs (a different scheme from [GcsV4SignedUrlFactory]):
  * HMAC-SHA1 over the URL, with `Expires`/`KeyName`/`Signature` query params in that exact order.
- * Used to serve private media through a Cloud CDN-backed bucket so delivery is cached at the edge
- * and cheap at scale, while the signature (not the path) remains the access gate.
+ * Used only by [CdnMediaAssetUrlResolver], and only for the public renditions: Cloud CDN caches any
+ * validly signed response whatever its Cache-Control, so private media must never be signed here.
  *
  * Algorithm (https://cloud.google.com/cdn/docs/using-signed-urls):
  *  - String to sign = the full URL including scheme/host/path plus `?Expires=…&KeyName=…`.

@@ -347,6 +347,28 @@ Rejected outright in production: `PYNAPLI_DEV_STORE_PURCHASES_ENABLED`,
 Email: with no email provider wired, nobody can create an account (sign-up answers
 `503 SIGNUP_UNAVAILABLE`) or reset a password. See docs/PATH_TO_TESTERS.md step A6.
 
+### Media CDN (optional, not provisioned yet)
+
+Photos are delivered as 15-minute GCS V4 signed URLs by default (`PYNAPLI_MEDIA_DELIVERY_PROVIDER=signed_gcs`).
+Cloud CDN on `media.pynapli.com` is optional and **does not exist until someone provisions it**; leave
+the default until then. When provisioned, only the two public renditions (`v1-thumb-480.jpg`,
+`v1-card-1080.jpg`) use the CDN. Originals, private albums, chat photos and selfies stay on direct GCS
+signed URLs. Full setup, smoke check, costs and rollback: [infra/cdn/README.md](../cdn/README.md).
+
+The deploy script takes these optional parameters (all three CDN values are required with `cdn`, else it
+throws before calling `gcloud`):
+
+| Parameter | Env var / secret it sets | Example |
+|---|---|---|
+| `-MediaDeliveryProvider` | `PYNAPLI_MEDIA_DELIVERY_PROVIDER` (`signed_gcs` default, or `cdn`) | `cdn` |
+| `-MediaCdnBaseUrl` | `PYNAPLI_MEDIA_CDN_BASE_URL` | `https://media.pynapli.com` |
+| `-MediaCdnSigningKeyName` | `PYNAPLI_MEDIA_CDN_SIGNING_KEY_NAME` | `pynapli-media-key-1` |
+| `-MediaCdnSigningKeySecret` | secret `PYNAPLI_MEDIA_CDN_SIGNING_KEY_BASE64URL` | `pynapli-media-cdn-signing-key` |
+
+Because the script merges (`--update-env-vars`), redeploying with `-MediaDeliveryProvider signed_gcs`
+(or omitting it) writes `signed_gcs` back and is the rollback. The CDN key name and base URL remain
+set but unused.
+
 ## Step 9: cost controls (do not skip)
 
 - [ ] Console → Billing → Budgets & alerts: monthly budget with 50/90/100% email alerts.

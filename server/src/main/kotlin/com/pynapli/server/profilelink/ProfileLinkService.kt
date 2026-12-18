@@ -1,6 +1,9 @@
 package com.pynapli.server.profilelink
 
 import com.pynapli.server.media.MediaAssetUrlResolver
+import com.pynapli.server.media.MediaImageResolver
+import com.pynapli.server.media.MediaImageSet
+import com.pynapli.server.media.forAssetsOrOriginals
 import com.pynapli.server.notifications.NotificationEventDraft
 import com.pynapli.server.notifications.NotificationKind
 import com.pynapli.server.notifications.NotificationPublisher
@@ -41,6 +44,8 @@ class ProfileLinkService(
     private val maxPendingOutgoingInvites: Int = MAX_PENDING_OUTGOING_INVITES,
     // SEC-5 (#43): a target who hid the requester gets no invite (and no push), under the neutral refusal.
     private val hiddenProfileRepository: com.pynapli.server.safety.HiddenProfileRepository? = null,
+    // The other person's public profile photo is a 38 dp avatar: the Grid thumbnail when ready.
+    private val mediaImages: MediaImageResolver? = null,
 ) {
     /** The member's own view of their links. */
     suspend fun getSummary(viewerUserId: UUID): ProfileLinksSummaryDto {
@@ -292,19 +297,22 @@ class ProfileLinkService(
         }
     }
 
-    private fun ProfileLinksSummaryRecord.toDto(): ProfileLinksSummaryDto =
-        ProfileLinksSummaryDto(
-            current = current?.toDto(),
-            incomingInvites = incomingInvites.map { it.toDto() },
-            outgoingInvites = outgoingInvites.map { it.toDto() },
+    private suspend fun ProfileLinksSummaryRecord.toDto(): ProfileLinksSummaryDto {
+        val links = listOfNotNull(current) + incomingInvites + outgoingInvites
+        val images = mediaImages.forAssetsOrOriginals(mediaAssetUrlResolver, links.map { it.otherPhotoMediaAssetId })
+        return ProfileLinksSummaryDto(
+            current = current?.toDto(images),
+            incomingInvites = incomingInvites.map { it.toDto(images) },
+            outgoingInvites = outgoingInvites.map { it.toDto(images) },
         )
+    }
 
-    private fun ProfileLinkRecord.toDto(): ProfileLinkDto =
+    private fun ProfileLinkRecord.toDto(images: MediaImageSet): ProfileLinkDto =
         ProfileLinkDto(
             linkId = linkId.toString(),
             otherUserId = otherUserId.toString(),
             otherDisplayName = otherDisplayName,
-            otherPhotoUrl = otherPhotoMediaAssetId?.let { mediaAssetUrlResolver?.publicContentUrl(it) },
+            otherPhotoUrl = images.tile(otherPhotoMediaAssetId)?.url,
             status = status,
             direction = direction,
             createdAt = createdAt.toString(),

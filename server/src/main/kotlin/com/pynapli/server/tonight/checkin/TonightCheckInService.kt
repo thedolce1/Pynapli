@@ -191,7 +191,7 @@ class TonightCheckInService internal constructor(
                 ).filter { it.sessionId != ownSessionId }
         if (rows.isEmpty()) return EMPTY_ROSTER
         // No location at all: no distance, zone or bubble key, and no bubbles.
-        return TonightFeedResponseDto(items = rowVisibility.toItems(rows, exclusions, emptyMap(), withLocation = false))
+        return TonightFeedResponseDto(items = rowVisibility.toItems(rows, exclusions, emptyMap(), withLocation = false, images = rowVisibility.imagesFor(rows)))
     }
 
     /**
