@@ -92,7 +92,16 @@ class MessagingPerfIntegrationTest {
             for ((name, plan) in listOf("first page" to firstPage, "cursor page" to cursorPage)) {
                 assertTrue("idx_messages_conversation_page" in plan, "$name uses the V197 index:\n$plan")
                 assertFalse("Seq Scan on messages" in plan, "$name: no Seq Scan on messages:\n$plan")
-                assertFalse(plan.lines().any { it.trim().removePrefix("->").trim().startsWith("Sort") }, "$name: no Sort:\n$plan")
+                assertFalse(
+                    plan.lines().any {
+                        it
+                            .trim()
+                            .removePrefix("->")
+                            .trim()
+                            .startsWith("Sort")
+                    },
+                    "$name: no Sort:\n$plan",
+                )
             }
         }
 

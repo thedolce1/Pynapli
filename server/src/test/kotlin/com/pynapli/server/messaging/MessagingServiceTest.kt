@@ -2238,7 +2238,8 @@ private class CountingRules : com.pynapli.server.contactblocks.ContactBlockVisib
 
     override suspend fun rulesFor(viewerUserId: UUID): com.pynapli.server.contactblocks.ContactBlockViewerRules {
         rulesReads++
-        return com.pynapli.server.contactblocks.ContactBlockViewerRules(emptySet(), emptyMap())
+        return com.pynapli.server.contactblocks
+            .ContactBlockViewerRules(emptySet(), emptyMap())
     }
 
     override fun viewerToken(viewerUserId: UUID): String = viewerUserId.toString()
