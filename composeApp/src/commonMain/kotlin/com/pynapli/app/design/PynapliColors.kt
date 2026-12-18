@@ -61,6 +61,13 @@ object PynapliColors {
     // baseline track was 1.6:1 on the old bg), TextPrimary 10.2:1 on it. Not a text surface for
     // TextTertiary (3.1:1).
     val ControlTrack = Color(0xFF44344F)
+
+    // Control outlines for the M3 outline roles (UI-1a review). Border/BorderSoft are hairlines and too faint
+    // (1.1-1.4:1) to draw a component's edge. Outline: text-field borders, unchecked checkbox/switch,
+    // 3.5:1 on bg and 3.2:1 on SurfaceRaised (WCAG 1.4.11). OutlineSubtle: OutlinedButton and FilterChip
+    // borders and the auth 'or' rules, 2.3:1 on bg, close to the 2.1:1 the old baseline outlineVariant gave.
+    val Outline = Color(0xFF74647E)
+    val OutlineSubtle = Color(0xFF5A4A64)
     val OverlayScrim = Color(0x99090511) // plum-black backdrop scrim (60%)
     val OverlayScrimSoft = Color(0x55000000) // mid stop for photo legibility gradients
     val PhotoGradientBottom = Color(0xCC000000)

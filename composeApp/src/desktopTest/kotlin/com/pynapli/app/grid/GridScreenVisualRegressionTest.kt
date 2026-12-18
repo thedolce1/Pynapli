@@ -149,7 +149,9 @@ private fun ImageBitmap.assertFilterSheetVisualSignature() {
     // no-photo tiles are a neutral silhouette instead of a bright gradient, and they dim to near-black,
     // so the surface share fell (0.048 measured on Windows). The gold, bright and dark checks below
     // still prove the sheet renders; this one guards against the overlay disappearing entirely.
-    assertTrue(signature.sheetSurfaceRatio > 0.02f, "filter sheet should render a visible subdued surface: $signature")
+    // Floor 0.02 -> 0.012 on 2026-12-18 (UI-1a): surfaces are matched by distance to the plum ladder tokens
+    // (PaletteClassifier) instead of a luminance band, so anti-aliased edges no longer count. Measured 0.0175 on Windows.
+    assertTrue(signature.sheetSurfaceRatio > 0.012f, "filter sheet should render a visible subdued surface: $signature")
     assertTrue(signature.goldPixels > 50, "filter sheet should keep primary action/accent visible: $signature")
     assertTrue(signature.brightRatio > 0.012f, "filter sheet should contain readable controls: $signature")
 }
@@ -179,7 +181,9 @@ private fun ImageBitmap.visualSignature(sampleStep: Int = 4): VisualSignature {
             if (luminance in 0.16f..0.56f && maxOf(red, green, blue) - minOf(red, green, blue) > 0.08f) {
                 midTone += 1
             }
-            if (luminance > 0.74f) bright += 1
+            // Bright = light text/icons or the gold accent (the old #FFC928, lum ~0.79, cleared the 0.74 cut on its own;
+            // honey gold #F5B544, lum ~0.73, does not, so it is counted by token distance since UI-1a).
+            if (luminance > 0.74f || PaletteClassifier.isAccent(color)) bright += 1
             if (green > 0.62f && red < 0.24f && blue in 0.22f..0.62f) onlineGreen += 1
             // Accent and subdued-surface pixels are classified by distance from the live tokens
             // (testsupport/PaletteClassifier, UI-1 plum night), so a palette tune needs no edit here.

@@ -215,7 +215,9 @@ private fun ImageBitmap.visualSignature(sampleStep: Int = 4): SwipeVisualSignatu
             // (testsupport/PaletteClassifier, UI-1 plum night), so a palette tune needs no edit here.
             if (PaletteClassifier.isRaisedSurface(color)) surface += 1
             if (luminance in 0.16f..0.60f && colorSpread > 0.07f) midTone += 1
-            if (luminance > 0.74f) bright += 1
+            // Bright = light text/icons or the gold accent (the old #FFC928, lum ~0.79, cleared the 0.74 cut on its own;
+            // honey gold #F5B544, lum ~0.73, does not, so it is counted by token distance since UI-1a).
+            if (luminance > 0.74f || PaletteClassifier.isAccent(color)) bright += 1
             if (PaletteClassifier.isAccent(color)) gold += 1
             if (color.green > 0.55f && red < 0.24f && blue in 0.20f..0.58f) green += 1
 
