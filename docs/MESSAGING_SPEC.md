@@ -703,18 +703,23 @@ Current implementation note:
   unmatch and rail) once for the page's ids. The thread header and the read mark go through the same function with
   one id. The viewer's hide rules are read once per page (`MessagingDtoMapper.toDtos`). On the client, a delta only
   marks the inbox stale: one refetch runs 500 ms after the first delta of a burst (one more if a delta lands during
-  it); load, pull to refresh, resume and reconnect still refetch at once. Tests:
-  `MessagingPerfIntegrationTest.inboxPageQueryCountBounded`, `MessagingServiceTest.inboxPageReadsTheViewersHideRulesOnce`,
-  `MessagesRealtimeCoordinatorTest.burstDeltasCoalesceToOneFetch`.
+  it); load, pull to refresh, resume and reconnect still refetch at once. That refetch and the open chat's refresh
+  (with its read mark) share a lock, so the inbox fetch never starts while the open chat's read is in flight and the
+  row never flashes unread (M10 kept). Tests: `MessagingPerfIntegrationTest.inboxPageQueryCountBounded`,
+  `MessagingServiceTest.inboxPageReadsTheViewersHideRulesOnce`, `MessagesRealtimeCoordinatorTest.burstDeltasCoalesceToOneFetch`,
+  `.aDeltaDuringAnInFlightFetchEarnsExactlyOneMore`, `.anInboxFetchNeverStartsWhileTheOpenThreadsReadIsInFlight`.
 - **Page index (P7, V197).** One non-partial `idx_messages_conversation_page (conversation_id, created_at DESC,
   id DESC)` serves the thread page (tombstones included), the inbox's last message and the Grid's "Haven't chatted"
   lookup; V5's and V7's overlapping indexes are dropped, V6's unread index stays. The page cursor is a row
   comparison, `(created_at, id) < (?, ?)`. Test: `MessagingPerfIntegrationTest.threadPageQueryWalksTheConversationPageIndex`
   (no Seq Scan on messages, no Sort).
-- **Reloads.** Send, typing, reveal, view-once open and delete read the members once
-  (`getConversationParticipants`: the same seat, Psync-alive and invited-viewer rules, nothing else) and reuse them
-  for the guard, the sender's DTO and the fan-out; a send changes no membership. Recipients are unchanged
-  (`MessagingPerfIntegrationTest.fanOutAndTypingRecipientsLeaveOutLeftAndInvitedMembers`, `GroupFanOutIntegrationTest`).
+- **Reloads.** Send, typing, reveal, view-once open and delete load the members only
+  (`getConversationParticipants`: the same seat, Psync-alive and invited-viewer rules, no message page) for the guard
+  and the sender's DTO. The send, delete and view-once fan-out (deltas and pushes) re-read the members the same way
+  after the write commits, so a member who left, or a Psync group that ended, in between hears nothing; a
+  conversation that no longer loads publishes nothing. Recipients are unchanged
+  (`MessagingPerfIntegrationTest.fanOutAndTypingRecipientsLeaveOutLeftAndInvitedMembers`,
+  `.fanOutRereadsMembersAfterTheWrite`, `GroupFanOutIntegrationTest`).
 
 ## Implementation Checklist
 

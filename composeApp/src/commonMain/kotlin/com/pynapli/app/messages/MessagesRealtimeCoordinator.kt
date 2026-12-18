@@ -9,6 +9,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 class MessagesRealtimeCoordinator(
     private val client: MessageStreamClient,
@@ -42,12 +44,16 @@ class MessagesRealtimeCoordinator(
                 // burst, and a delta landing during that fetch earns one more after it. Load, pull to refresh, resume
                 // and reconnect refetch at once, as before.
                 val inboxStale = Channel<Unit>(Channel.CONFLATED)
+                // MC-4 (M10) kept: an open-thread refresh (with its read mark) and the debounced inbox fetch take turns,
+                // so the fetch never starts while that read is in flight and never answers with the row unread. Neither
+                // holder takes it inside, and a cancelled run releases it.
+                val threadThenInbox = Mutex()
                 launch {
                     while (true) {
                         inboxStale.receive()
                         delay(inboxDebounceMs)
                         inboxStale.tryReceive()
-                        messagesStateHolder.refreshSilently()
+                        threadThenInbox.withLock { messagesStateHolder.refreshSilently() }
                     }
                 }
                 // Back after a drop: messages sent meanwhile had no delta, so refetch the inbox and thread. Quiet: a
@@ -77,7 +83,12 @@ class MessagesRealtimeCoordinator(
                             if (run == currentRun) messagesStateHolder.setRealtimeConnected(connected)
                         },
                     ).collect { delta ->
-                        applyMessageDelta(delta, messagesStateHolder, conversationStateHolder) { inboxStale.trySend(Unit) }
+                        applyMessageDelta(
+                            delta = delta,
+                            messagesStateHolder = messagesStateHolder,
+                            conversationStateHolder = conversationStateHolder,
+                            threadRefreshLock = threadThenInbox,
+                        ) { inboxStale.trySend(Unit) }
                     }
             }
         } finally {
@@ -95,12 +106,14 @@ class MessagesRealtimeCoordinator(
  * One message delta. MC-4 (M1): a MESSAGE_READ (a read receipt, the viewer's own or someone else's) refetches the
  * open thread WITHOUT a read mark of its own; answering it with POST /read is what made two open chats ping-pong.
  * MC-4 (M10): the open thread first, so its read mark lands before the inbox fetch and the row never flashes unread.
- * MC-8 (M18): [refreshInbox] is how the inbox catches up; the coordinator passes its debounced one.
+ * MC-8 (M18): [refreshInbox] is how the inbox catches up; the coordinator passes its debounced one, and with it
+ * [threadRefreshLock], held around the thread refresh, which that debounced fetch also takes, so M10 still holds.
  */
 internal suspend fun applyMessageDelta(
     delta: MessageDeltaDto,
     messagesStateHolder: MessagesStateHolder,
     conversationStateHolder: ConversationStateHolder,
+    threadRefreshLock: Mutex? = null,
     refreshInbox: suspend () -> Unit = { messagesStateHolder.refreshSilently() },
 ) {
     when (delta.type) {
@@ -116,10 +129,19 @@ internal suspend fun applyMessageDelta(
                 actorUserId = delta.actorUserId,
             )
         else -> {
-            conversationStateHolder.refreshOpenConversationIfConversationId(
-                conversationId = delta.conversationId,
-                markRead = delta.type != MessageDeltaType.MESSAGE_READ,
-            )
+            val refreshThread: suspend () -> Unit = {
+                conversationStateHolder.refreshOpenConversationIfConversationId(
+                    conversationId = delta.conversationId,
+                    markRead = delta.type != MessageDeltaType.MESSAGE_READ,
+                )
+            }
+            // Only a delta for the open chat refreshes (and marks read) anything, so only it waits for the lock: other
+            // deltas mark the inbox stale even while its fetch is in flight.
+            if (threadRefreshLock != null && conversationStateHolder.isOpenConversation(delta.conversationId)) {
+                threadRefreshLock.withLock { refreshThread() }
+            } else {
+                refreshThread()
+            }
             refreshInbox()
         }
     }

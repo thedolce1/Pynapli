@@ -295,11 +295,14 @@ class ConversationStateHolder(
         conversationId: String,
         markRead: Boolean = true,
     ) {
+        if (isOpenConversation(conversationId)) refreshOpenConversation(markRead = markRead)
+    }
+
+    /** [conversationId] is the chat on screen, or the one being opened. */
+    fun isOpenConversation(conversationId: String): Boolean {
         val current = state.value
         val openId = current.detail?.conversation?.conversationId
-        if (openId == conversationId || (openId == null && current.isOpening && openingConversationId == conversationId)) {
-            refreshOpenConversation(markRead = markRead)
-        }
+        return openId == conversationId || (openId == null && current.isOpening && openingConversationId == conversationId)
     }
 
     /**

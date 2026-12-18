@@ -1,5 +1,6 @@
 package com.pynapli.app.messages
 
+import com.pynapli.app.conversation.ConversationRepository
 import com.pynapli.app.conversation.ConversationStateHolder
 import com.pynapli.app.conversation.SampleConversationRepository
 import com.pynapli.shared.core.result.AppError
@@ -9,6 +10,7 @@ import com.pynapli.shared.network.StaticAccessTokenProvider
 import com.pynapli.shared.network.StreamSession
 import com.pynapli.shared.network.StreamSessionFactory
 import com.pynapli.shared.network.dto.ConversationDetailDto
+import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationListResponseDto
 import com.pynapli.shared.network.dto.ConversationPartnerInviteResponseDto
 import com.pynapli.shared.network.dto.MessageDeltaDto
@@ -160,21 +162,137 @@ class MessagesRealtimeCoordinatorTest {
             run.cancel()
         }
 
+    /**
+     * MC-8 (M18): a delta that lands while the debounced inbox fetch is in flight stays pending and earns exactly one
+     * more fetch after it, never none and never one per delta.
+     */
+    @Test
+    fun aDeltaDuringAnInFlightFetchEarnsExactlyOneMore() =
+        runTest {
+            val repository = CountingMessagesRepository()
+            val inbox = MessagesStateHolder(repository)
+            val factory = MessageSessionFactory()
+            val client =
+                JsonStreamClient(
+                    deserializer = MessageDeltaDto.serializer(),
+                    sessionFactory = factory,
+                    tokenProvider = StaticAccessTokenProvider("token"),
+                )
+            val coordinator =
+                MessagesRealtimeCoordinator(client, inbox, ConversationStateHolder(SampleConversationRepository()), inboxDebounceMs = 500)
+            val run = backgroundScope.launch { coordinator.run() }
+            factory.awaitSession(0)
+            runCurrent()
+
+            val heldFetch = CompletableDeferred<Unit>()
+            repository.holdList = heldFetch
+            factory.sessions[0].push(delta(MessageDeltaType.MESSAGE_CREATED, "first"))
+            runCurrent()
+            advanceTimeBy(501)
+            runCurrent()
+            assertEquals(1, repository.listCalls, "the debounced fetch started and is held")
+
+            repeat(3) { index -> factory.sessions[0].push(delta(MessageDeltaType.MESSAGE_CREATED, "during$index")) }
+            runCurrent()
+            repository.holdList = null
+            heldFetch.complete(Unit)
+            runCurrent()
+            assertEquals(1, repository.listCalls, "the follow-up waits for its own debounce")
+            advanceTimeBy(501)
+            runCurrent()
+            assertEquals(2, repository.listCalls, "the deltas during the fetch earn exactly one more")
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(2, repository.listCalls, "and no more after it")
+            run.cancel()
+        }
+
+    /**
+     * MC-4 (M10) under the MC-8 debounce: the inbox fetch never starts while the open thread's read mark is in flight,
+     * so it never answers with that row still unread. A timer started by an earlier delta waits for the read.
+     */
+    @Test
+    fun anInboxFetchNeverStartsWhileTheOpenThreadsReadIsInFlight() =
+        runTest {
+            val repository = CountingMessagesRepository()
+            val inbox = MessagesStateHolder(repository)
+            val conversations = HeldReadConversations()
+            val thread = ConversationStateHolder(conversations)
+            thread.openConversationById("conversation-1", viewerUserId = "viewer")
+            val factory = MessageSessionFactory()
+            val client =
+                JsonStreamClient(
+                    deserializer = MessageDeltaDto.serializer(),
+                    sessionFactory = factory,
+                    tokenProvider = StaticAccessTokenProvider("token"),
+                )
+            val coordinator = MessagesRealtimeCoordinator(client, inbox, thread, inboxDebounceMs = 500)
+            val run = backgroundScope.launch { coordinator.run() }
+            factory.awaitSession(0)
+            runCurrent()
+            repository.events = conversations.events
+
+            // t=0: a delta for another conversation starts the inbox timer.
+            factory.sessions[0].push(delta(MessageDeltaType.MESSAGE_CREATED, "elsewhere", conversationId = "conversation-2"))
+            runCurrent()
+            advanceTimeBy(450)
+            // t=450: a new message in the open thread; its read mark is held in flight past the timer.
+            val heldRead = CompletableDeferred<Unit>()
+            conversations.heldRead = heldRead
+            factory.sessions[0].push(delta(MessageDeltaType.MESSAGE_CREATED, "here"))
+            runCurrent()
+            assertEquals(listOf("read-start"), conversations.events)
+            advanceTimeBy(200)
+            runCurrent()
+            assertEquals(0, repository.listCalls, "the timer fired, but the inbox fetch waits for the read")
+
+            heldRead.complete(Unit)
+            runCurrent()
+            assertEquals(1, repository.listCalls)
+            assertEquals(listOf("read-start", "read-end", "inbox"), conversations.events, "the read lands first")
+            run.cancel()
+        }
+
     private fun delta(
         type: String,
         messageId: String?,
+        conversationId: String = "conversation-1",
     ): String =
         Json.encodeToString(
             MessageDeltaDto.serializer(),
-            MessageDeltaDto(type = type, conversationId = "conversation-1", occurredAt = "2026-12-17T00:00:00Z", messageId = messageId),
+            MessageDeltaDto(type = type, conversationId = conversationId, occurredAt = "2026-12-17T00:00:00Z", messageId = messageId),
         )
+}
+
+/** The sample thread, with its read mark held while [heldRead] is set; [events] records the read's start and end. */
+private class HeldReadConversations(
+    private val delegate: ConversationRepository = SampleConversationRepository(),
+) : ConversationRepository by delegate {
+    var heldRead: CompletableDeferred<Unit>? = null
+    val events = mutableListOf<String>()
+
+    override suspend fun markConversationRead(conversationId: String): AppResult<ConversationDto> {
+        val held = heldRead ?: return delegate.markConversationRead(conversationId)
+        events += "read-start"
+        held.await()
+        events += "read-end"
+        heldRead = null
+        return delegate.markConversationRead(conversationId)
+    }
 }
 
 private class CountingMessagesRepository : MessagesRepository {
     var listCalls = 0
 
+    // MC-8 tests: a list call waits on [holdList] while it is set; [events] records "inbox" for each call.
+    var holdList: CompletableDeferred<Unit>? = null
+    var events: MutableList<String>? = null
+
     override suspend fun listConversations(): AppResult<ConversationListResponseDto> {
         listCalls += 1
+        events?.add("inbox")
+        holdList?.await()
         return AppResult.Success(ConversationListResponseDto(items = emptyList()))
     }
 
