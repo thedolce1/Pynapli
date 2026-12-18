@@ -40,9 +40,11 @@ class MessagingService(
     destinationReachPolicy: com.pynapli.server.location.DestinationReachPolicy? = null,
     // Unmatch (S2-1): conversations with an unmatched person are hidden and closed, as with a block.
     unmatchLookup: com.pynapli.server.swipe.UnmatchLookup? = null,
+    // Participant avatars: the Grid thumbnail when ready (MessagingDtoMapper).
+    mediaImages: com.pynapli.server.media.MediaImageResolver? = null,
 ) {
     private val featureAccess = MessagingFeatureAccess(subscriptionService)
-    private val dtoMapper = MessagingDtoMapper(featureAccess, messageMediaGateway, contactBlockVisibility)
+    private val dtoMapper = MessagingDtoMapper(featureAccess, messageMediaGateway, contactBlockVisibility, mediaImages)
     private val conversationGuard = MessagingConversationGuard(blockRepository, contactBlockVisibility, unmatchLookup)
     private val realtimePublisher =
         MessagingRealtimePublisher(messageBroadcaster, clock, conversationGuard, contactBlockVisibility, blockRepository, unmatchLookup)

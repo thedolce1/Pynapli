@@ -19,6 +19,9 @@ internal class MessagingDtoMapper(
     // "Hide from people you know": people hiding from the viewer are left out of what the viewer is
     // shown of a conversation (participants, partner invites). Fan-out keeps using the full record.
     private val contactBlockVisibility: com.pynapli.server.contactblocks.ContactBlockVisibility? = null,
+    // Participant avatars (public profile photos, 46 dp at most): the Grid thumbnail when ready. Null
+    // (tests) keeps the original from the gateway, as before.
+    private val mediaImages: com.pynapli.server.media.MediaImageResolver? = null,
 ) {
     suspend fun toDto(
         detail: ConversationDetailRecord,
@@ -28,8 +31,9 @@ internal class MessagingDtoMapper(
         val rules = contactBlockVisibility?.rulesFor(viewerUserId) ?: NO_RULES
         val hidden = rules.hidden
         val shown = detail.conversation.withoutHiddenPeople(hidden)
+        val avatars = avatarsFor(listOf(shown))
         return ConversationDetailDto(
-            conversation = toVisibleDto(record = detail.conversation, shown = shown, viewerUserId = viewerUserId, readReceiptCache = readReceiptCache, rules = rules),
+            conversation = toVisibleDto(record = detail.conversation, shown = shown, viewerUserId = viewerUserId, readReceiptCache = readReceiptCache, rules = rules, avatars = avatars),
             messages =
                 detail.messages.map { message ->
                     toDto(
@@ -58,11 +62,15 @@ internal class MessagingDtoMapper(
     ): List<ConversationDto> {
         if (records.isEmpty()) return emptyList()
         val rules = contactBlockVisibility?.rulesFor(viewerUserId) ?: NO_RULES
-        return records.map { record ->
-            val shown = record.withoutHiddenPeople(rules.hidden)
-            toVisibleDto(record = record, shown = shown, viewerUserId = viewerUserId, readReceiptCache = readReceiptCache, rules = rules)
+        val shown = records.map { it.withoutHiddenPeople(rules.hidden) }
+        val avatars = avatarsFor(shown)
+        return records.mapIndexed { index, record ->
+            toVisibleDto(record = record, shown = shown[index], viewerUserId = viewerUserId, readReceiptCache = readReceiptCache, rules = rules, avatars = avatars)
         }
     }
+
+    /** One readiness lookup for every shown participant's avatar on the page; null without a resolver. */
+    private suspend fun avatarsFor(shown: List<ConversationRecord>): com.pynapli.server.media.MediaImageSet? = mediaImages?.forAssets(shown.flatMap { record -> record.participants.map { it.profilePhotoMediaAssetId } })
 
     /**
      * A system notice (a legacy timer change) by someone hiding from the viewer is shown to them with no
@@ -78,12 +86,13 @@ internal class MessagingDtoMapper(
         viewerUserId: UUID,
         readReceiptCache: MutableMap<UUID, Boolean>,
         rules: com.pynapli.server.contactblocks.ContactBlockViewerRules,
+        avatars: com.pynapli.server.media.MediaImageSet?,
     ): ConversationDto =
         ConversationDto(
             conversationId = record.conversationId.toString(),
             kind = record.kind,
             origin = record.origin,
-            participants = shown.participants.map { it.toDto() },
+            participants = shown.participants.map { it.toDto(avatars) },
             lastMessage =
                 record.lastMessage?.let { message ->
                     toDto(
@@ -137,6 +146,10 @@ internal class MessagingDtoMapper(
         val isSender = record.senderUserId == viewerUserId
         // The sender always sees their own photo; recipients only after a consent-tap reveal.
         val revealed = !viewOnce && (record.mediaRevealedByViewer || isSender)
+        // Slice 3: once the private renditions exist, the original is the sender's only; a recipient gets the 1080 px
+        // copy (and, like the sender, the 480 px copy for the bubble). Until then the original, as before.
+        val shownAssetId = mediaAssetId?.takeIf { revealed }
+        val renditions = shownAssetId != null && record.mediaRenditionsReady
         return MessageDto(
             messageId = record.messageId.toString(),
             conversationId = record.conversationId.toString(),
@@ -158,7 +171,11 @@ internal class MessagingDtoMapper(
             mediaWidth = record.mediaWidth?.takeIf { mediaAssetId != null },
             mediaHeight = record.mediaHeight?.takeIf { mediaAssetId != null },
             mediaRevealed = revealed,
-            mediaUrl = mediaAssetId?.takeIf { revealed }?.let { messageMediaGateway?.contentUrl(it) },
+            mediaUrl =
+                shownAssetId?.let {
+                    if (renditions && !isSender) messageMediaGateway?.privateViewUrl(it) else messageMediaGateway?.contentUrl(it)
+                },
+            mediaThumbnailUrl = shownAssetId?.takeIf { renditions }?.let { messageMediaGateway?.privateThumbnailUrl(it) },
             viewOnce = viewOnce,
             // Viewer-relative: the sender sees "every recipient opened"; a recipient sees their own open.
             viewOnceOpened = viewOnce && (if (isSender) record.viewOnceAllOpened else record.mediaRevealedByViewer),
@@ -172,16 +189,21 @@ internal class MessagingDtoMapper(
         viewerUserId: UUID,
     ): MessageDto = toDto(record = record, viewerUserId = viewerUserId, conversation = null)
 
-    private fun ConversationParticipantRecord.toDto(): ConversationParticipantDto =
+    private fun ConversationParticipantRecord.toDto(avatars: com.pynapli.server.media.MediaImageSet?): ConversationParticipantDto =
         ConversationParticipantDto(
             userId = userId.toString(),
             displayName = displayName,
             online = online,
             status = status,
             invitedByUserId = invitedByUserId?.toString(),
-            // The gateway's contentUrl is the public-asset URL resolver (publicContentUrl); the photo
-            // asset is the participant's already-public profile photo, so no per-recipient reveal gate.
-            photoUrl = profilePhotoMediaAssetId?.let { messageMediaGateway?.contentUrl(it) },
+            // The participant's already-public profile photo (the conversation query's profile-album
+            // projection), so no per-recipient reveal gate. Never a chat photo.
+            photoUrl =
+                if (avatars != null) {
+                    avatars.tile(profilePhotoMediaAssetId)?.url
+                } else {
+                    profilePhotoMediaAssetId?.let { messageMediaGateway?.contentUrl(it) }
+                },
         )
 
     private suspend fun String.visibleDeliveryStatus(

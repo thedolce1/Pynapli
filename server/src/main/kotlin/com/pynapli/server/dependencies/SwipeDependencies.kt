@@ -182,6 +182,7 @@ internal fun buildSwipeDependencies(
                 mediaAssetUrlResolver = mediaAssetUrlResolver,
                 contactBlockVisibility = contactBlockVisibility,
                 psyncGroupConversationLookup = psyncGroupConversationLookup,
+                mediaImages = mediaImageResolver,
             ),
         // Delivers match side effects (Activity rows, match conversation, match push) whose request
         // died between its commit and its fast-path delivery. One replica per tick.

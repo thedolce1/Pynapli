@@ -44,7 +44,7 @@ internal const val VIEW_ONCE_ALL_OPENED =
  * in the DTO mapper. Place after the message columns, before delivery_status. MC-1 (M2): a message
  * deleted for everyone reads with no media at all (the mapper drops it too). MC-VO: the view-once flag and
  * the sender-side "every recipient opened" fact add no bind param. MC-6: the send's idempotency key, which the mapper
- * shows to its sender only.
+ * shows to its sender only. Slice 3: whether the photo's private renditions are ready (no bind param).
  */
 internal const val MESSAGE_MEDIA_SELECT_COLUMNS =
     """
@@ -55,6 +55,8 @@ internal const val MESSAGE_MEDIA_SELECT_COLUMNS =
         AS media_width,
     (SELECT ma.pixel_height FROM media_assets ma WHERE ma.id = messages.media_asset_id AND messages.deleted_at IS NULL)
         AS media_height,
+    (SELECT ma.private_renditions_ready_at IS NOT NULL FROM media_assets ma
+        WHERE ma.id = messages.media_asset_id AND messages.deleted_at IS NULL) AS media_renditions_ready,
     EXISTS (
         SELECT 1 FROM message_media_reveals mr
         WHERE mr.message_id = messages.id AND mr.user_id = ?
@@ -72,4 +74,5 @@ internal fun java.sql.ResultSet.enrichMessageMedia(base: MessageRecord): Message
         mediaRevealedByViewer = getBoolean("media_revealed"),
         viewOnce = getBoolean("view_once"),
         viewOnceAllOpened = getBoolean("view_once_all_opened"),
+        mediaRenditionsReady = getBoolean("media_renditions_ready"),
     )

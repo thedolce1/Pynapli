@@ -95,10 +95,11 @@ private fun PrivateAlbumTile(item: MediaAlbumItemUi) {
     ) {
         if (item.mediaUrl != null && item.mediaType == "image") {
             AsyncImage(
-                // SEC-3: a private-album photo is never written to the disk cache.
+                // SEC-3: a private-album photo is never written to the disk cache. Slice 3: the tile
+                // loads the server's 480 px copy when there is one.
                 model =
                     com.pynapli.app.media
-                        .rememberPrivateImageModel(item.mediaUrl),
+                        .rememberPrivateImageModel(item.tileUrl),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

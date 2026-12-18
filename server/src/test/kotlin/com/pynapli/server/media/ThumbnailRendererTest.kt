@@ -80,6 +80,41 @@ class ThumbnailRendererTest {
     }
 
     @Test
+    fun theCleanCopyAndBothPrivateRenditionsComeFromOneCallUprightAndWithoutExif() {
+        // Slice 3: a 3000x2250 landscape stored with "rotate 90 clockwise" -> 2250x3000 portrait.
+        val stored = withExifOrientation(jpeg(width = 3_000, height = 2_250, leftHalf = Color.RED), orientation = 6)
+        assertTrue(stored.containsExifSegment(), "test setup: the input carries EXIF")
+
+        val rendered = renderer.renderCleanWithPrivate(stored)
+
+        assertEquals(1_536, rendered.clean.width)
+        assertEquals(2_048, rendered.clean.height)
+        val renditions = assertNotNull(rendered.renditions)
+        assertEquals(810, renditions.view.width)
+        assertEquals(1_080, renditions.view.height)
+        assertEquals(360, renditions.thumbnail.width)
+        assertEquals(480, renditions.thumbnail.height)
+        listOf(rendered.clean, renditions.view, renditions.thumbnail).forEach { image ->
+            assertFalse(image.bytes.containsExifSegment(), "EXIF (GPS, camera, time) must be stripped")
+            val decoded = ImageIO.read(ByteArrayInputStream(image.bytes))
+            assertEquals(image.width, decoded.width)
+            // Upright: the stored left half (red) is on top.
+            val top = Color(decoded.getRGB(decoded.width / 2, decoded.height / 12))
+            assertTrue(top.red > 180 && top.blue < 90, "top should be red, was $top")
+        }
+    }
+
+    @Test
+    fun thePrivateRenditionsOfASmallCopyAreNeverUpscaled() {
+        val renditions = renderer.renderPrivate(jpeg(width = 640, height = 400))
+
+        assertEquals(640, renditions.view.width)
+        assertEquals(400, renditions.view.height)
+        assertEquals(480, renditions.thumbnail.width)
+        assertEquals(300, renditions.thumbnail.height)
+    }
+
+    @Test
     fun aLandscapeOriginalIsCappedOnItsLongSide() {
         val card = renderer.renderRenditions(jpeg(width = 2_160, height = 1_440)).card
 

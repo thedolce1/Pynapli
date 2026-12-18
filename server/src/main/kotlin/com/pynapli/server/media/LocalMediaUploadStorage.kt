@@ -192,7 +192,10 @@ class LocalMediaUploadStorage(
         )
     }
 
-    /** Removes a stored upload (staged and served), its metadata, its grid thumbnail and card rendition; a missing file is not an error. */
+    /**
+     * Removes a stored upload (staged and served), its metadata, its grid thumbnail and card rendition,
+     * and its private renditions (slice 3); a missing file is not an error.
+     */
     fun deleteUpload(mediaAssetId: UUID) {
         val paths = mediaAssetId.localPaths()
         Files.deleteIfExists(paths.stagedPath)
@@ -200,6 +203,42 @@ class LocalMediaUploadStorage(
         Files.deleteIfExists(paths.metadataPath)
         Files.deleteIfExists(paths.thumbnailPath)
         Files.deleteIfExists(paths.cardPath)
+        LocalPrivateRendition.entries.forEach { Files.deleteIfExists(paths.privateRenditionPath(mediaAssetId, it)) }
+    }
+
+    /** Slice 3: a server-made private rendition (MediaContentVerifier, the backfill); no client route ever writes it. */
+    fun savePrivateRendition(
+        mediaAssetId: UUID,
+        rendition: LocalPrivateRendition,
+        bytes: ByteArray,
+    ) {
+        val path = mediaAssetId.localPaths().privateRenditionPath(mediaAssetId, rendition)
+        Files.createDirectories(path.parent)
+        Files.write(path, bytes, CREATE, TRUNCATE_EXISTING, WRITE)
+    }
+
+    /** The private rendition's bytes, bounded like [loadServedBounded]; throws [MediaObjectMissingException] when absent. */
+    fun loadPrivateRenditionBounded(
+        mediaAssetId: UUID,
+        rendition: LocalPrivateRendition,
+        maxBytes: Long,
+    ): ByteArray = readFileBounded(mediaAssetId.localPaths().privateRenditionPath(mediaAssetId, rendition), maxBytes)
+
+    fun loadPrivateRendition(
+        mediaAssetIdText: String,
+        rendition: LocalPrivateRendition,
+    ): ByteArray {
+        val mediaAssetId = mediaAssetIdText.toUuidOrThrow()
+        val path = mediaAssetId.localPaths().privateRenditionPath(mediaAssetId, rendition)
+        if (!Files.exists(path)) throw MediaException("MEDIA_ASSET_NOT_FOUND")
+        return Files.readAllBytes(path)
+    }
+
+    fun deletePrivateRendition(
+        mediaAssetId: UUID,
+        rendition: LocalPrivateRendition,
+    ) {
+        Files.deleteIfExists(mediaAssetId.localPaths().privateRenditionPath(mediaAssetId, rendition))
     }
 
     /** Server-made grid thumbnail (MediaThumbnailService); no client route ever writes it. */
@@ -288,4 +327,18 @@ private data class LocalMediaUploadPaths(
     val metadataPath: Path,
     val thumbnailPath: Path,
     val cardPath: Path,
-)
+) {
+    /** `{assetId}.v1-private-thumb-480.jpg` / `{assetId}.v1-private-1080.jpg`, next to the upload. */
+    fun privateRenditionPath(
+        mediaAssetId: UUID,
+        rendition: LocalPrivateRendition,
+    ): Path = dataPath.resolveSibling("$mediaAssetId.${rendition.variant}.jpg")
+}
+
+/** Slice 3: the two private renditions as local files ([MediaPrivateRenditions]). */
+enum class LocalPrivateRendition(
+    val variant: String,
+) {
+    THUMB(MediaPrivateRenditions.THUMB_VARIANT),
+    VIEW(MediaPrivateRenditions.VIEW_VARIANT),
+}

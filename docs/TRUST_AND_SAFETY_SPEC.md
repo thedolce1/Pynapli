@@ -316,7 +316,8 @@ seconds instead of waiting for a person. Server-owned (`media/CloudVisionMediaMo
   - Rows created before SEC-3 keep their original bytes (no backfill).
   - Upload URLs also sign `Content-Type` and `x-goog-content-length-range: 1,{cap}` (cap = the media
     type's limit), so GCS refuses another type or an oversized body. The bucket's CORS
-    `responseHeader` list must include `x-goog-content-length-range` too (PATH_TO_TESTERS A9).
+    `responseHeader` list must include `x-goog-content-length-range` and `Cache-Control` too (PATH_TO_TESTERS A9;
+    unstaged selfie and video uploads sign `Cache-Control: private, no-store`, MediaCachePolicy).
   - Local dev storage: the `/v1/media/uploads/local` routes need an HMAC signature from a per-process
     key (expiring; bound to asset + rendition for GET, asset + type + cap + staging for PUT), the PUT
     is create-only, and GETs send `nosniff`.

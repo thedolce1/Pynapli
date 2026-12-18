@@ -216,6 +216,9 @@ data class MediaAssetRecord(
     val createdAt: Instant,
     val updatedAt: Instant,
     val deletedAt: Instant?,
+    // Slice 3: both private renditions (MediaPrivateRenditions) exist. Only private album and chat photos
+    // ever get them; a viewer other than the owner then gets the copies, never the original.
+    val privateRenditionsReady: Boolean = false,
 )
 
 data class MediaAlbumRecord(

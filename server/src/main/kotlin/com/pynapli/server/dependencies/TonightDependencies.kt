@@ -48,6 +48,7 @@ internal fun buildTonightDependencies(
     presenceVisibility: com.pynapli.server.presence.PresenceVisibility? = null,
     // AC-6 (plan AC-9, founder Q2): a together proposal's Requests row.
     activityService: com.pynapli.server.activity.ActivityService? = null,
+    mediaImages: com.pynapli.server.media.MediaImageResolver? = null,
 ): TonightDependencies {
     val tonightSessionService =
         TonightSessionService(
@@ -71,6 +72,7 @@ internal fun buildTonightDependencies(
             contactBlockVisibility = contactBlockVisibility,
             rateLimitService = rateLimitService,
             presenceVisibility = presenceVisibility,
+            mediaImages = mediaImages,
         )
     // Hygiene sweep so elapsed sessions move to 'expired' (reads already filter on
     // expires_at, so this is not load-bearing for correctness). Default every 5 minutes.

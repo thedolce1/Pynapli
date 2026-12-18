@@ -58,3 +58,38 @@ object MediaCardRenditions {
 
 /** `media/{assetId}/v1-card-1080.jpg`: next to the thumbnail. */
 internal fun mediaCardObjectKey(mediaAssetId: UUID): String = "${mediaObjectKey(mediaAssetId)}/${MediaCardRenditions.VARIANT}.jpg"
+
+/**
+ * Private renditions (media delivery slice 3): a private album photo or a chat photo gets two
+ * server-made copies, so a viewer never downloads the full-size original:
+ *
+ * - [THUMB_VARIANT]: longest side [THUMB_MAX_EDGE_PX] = 480 px, JPEG [THUMB_JPEG_QUALITY], for the
+ *   private album grid and the chat bubble.
+ * - [VIEW_VARIANT]: longest side [VIEW_MAX_EDGE_PX] = 1080 px (never upscaled), JPEG [VIEW_JPEG_QUALITY],
+ *   the full-size copy a viewer gets. The original stays owner-only once this copy exists.
+ *
+ * Made by [StoredMediaContentVerifier] from the same decode as the clean copy (EXIF stripped after the
+ * orientation is applied, [ThumbnailRenderer]); assets verified before that are filled in by
+ * [MediaPrivateRenditionWorker]. Stored next to the original with `private, no-store`
+ * ([MediaCachePolicy]) and only ever served through direct short-lived signed URLs, never the CDN.
+ * Separate names from the public variants, so the public sweep ([MediaThumbnailService]) never sees them.
+ */
+object MediaPrivateRenditions {
+    /** Bump the "v1" when a recipe changes, so caches never mix recipes. */
+    const val THUMB_VARIANT: String = "v1-private-thumb-480"
+    const val THUMB_MAX_EDGE_PX: Int = 480
+    const val THUMB_JPEG_QUALITY: Float = 0.80f
+    const val VIEW_VARIANT: String = "v1-private-1080"
+    const val VIEW_MAX_EDGE_PX: Int = 1080
+    const val VIEW_JPEG_QUALITY: Float = 0.82f
+    const val CONTENT_TYPE: String = "image/jpeg"
+
+    /** The `intended_album_kind`s that get private renditions: private album photos and chat photos. */
+    val ALBUM_KINDS: Set<String> = setOf("private", "message")
+}
+
+/** `media/{assetId}/v1-private-thumb-480.jpg`: next to the original. */
+internal fun mediaPrivateThumbnailObjectKey(mediaAssetId: UUID): String = "${mediaObjectKey(mediaAssetId)}/${MediaPrivateRenditions.THUMB_VARIANT}.jpg"
+
+/** `media/{assetId}/v1-private-1080.jpg`: next to the original. */
+internal fun mediaPrivateViewObjectKey(mediaAssetId: UUID): String = "${mediaObjectKey(mediaAssetId)}/${MediaPrivateRenditions.VIEW_VARIANT}.jpg"

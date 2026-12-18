@@ -29,7 +29,7 @@ internal class MediaOwnAlbumActions(
 
         return MediaAlbumItemsResponseDto(
             album = album.toDto(),
-            items = items.map { item -> item.toDto(mediaAssetUrlResolver) },
+            items = items.map { item -> item.toDto(mediaAssetUrlResolver, ownerUserId) },
         )
     }
 
@@ -72,7 +72,7 @@ internal class MediaOwnAlbumActions(
 
         return MediaAlbumItemsResponseDto(
             album = album.toDto(),
-            items = items.map { item -> item.toDto(mediaAssetUrlResolver) },
+            items = items.map { item -> item.toDto(mediaAssetUrlResolver, ownerUserId) },
         )
     }
 }

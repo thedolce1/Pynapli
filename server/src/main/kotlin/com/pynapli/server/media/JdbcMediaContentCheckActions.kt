@@ -43,6 +43,12 @@ interface MediaContentCheckRepository {
 
     /** Drops the claim, so a check that failed for a retryable reason can run again at once. */
     suspend fun releaseContentCheck(mediaAssetId: UUID): Boolean
+
+    /**
+     * Slice 3: both private renditions ([MediaPrivateRenditions]) were written. False when the row is
+     * gone, deleted or not verified (the purge deletes the objects with the row either way).
+     */
+    suspend fun markPrivateRenditionsReady(mediaAssetId: UUID): Boolean
 }
 
 data class MediaContentCheckRow(
@@ -62,6 +68,8 @@ data class MediaContentCheckRow(
     val processingStatus: String,
     val moderationStatus: String,
     val deletedAt: Instant?,
+    // Slice 3: 'private' and 'message' assets get private renditions next to their clean copy.
+    val intendedAlbumKind: String? = null,
 )
 
 internal suspend fun DataSource.findMediaContentCheck(
@@ -74,7 +82,8 @@ internal suspend fun DataSource.findMediaContentCheck(
                 """
                 SELECT id, owner_user_id, media_type, storage_provider, storage_bucket, storage_object_key,
                        upload_object_key, content_type, byte_size, pixel_width, pixel_height,
-                       content_check_required, content_verified_at, processing_status, moderation_status, deleted_at
+                       content_check_required, content_verified_at, processing_status, moderation_status, deleted_at,
+                       intended_album_kind
                 FROM media_assets
                 WHERE id = ? AND owner_user_id = ?
                 """.trimIndent(),
@@ -100,6 +109,7 @@ internal suspend fun DataSource.findMediaContentCheck(
                         processingStatus = rs.getString("processing_status"),
                         moderationStatus = rs.getString("moderation_status"),
                         deletedAt = rs.getTimestamp("deleted_at")?.toInstant(),
+                        intendedAlbumKind = rs.getString("intended_album_kind"),
                     )
                 }
             }
@@ -204,6 +214,25 @@ internal suspend fun DataSource.releaseMediaContentCheck(mediaAssetId: UUID): Bo
         connection
             .prepareStatement("UPDATE media_assets SET content_check_started_at = NULL WHERE id = ? AND content_check_started_at IS NOT NULL")
             .use { statement ->
+                statement.setObject(1, mediaAssetId)
+                statement.executeUpdate() == 1
+            }
+    }
+
+/** Slice 3: see [MediaContentCheckRepository.markPrivateRenditionsReady]. */
+internal suspend fun DataSource.markMediaPrivateRenditionsReady(mediaAssetId: UUID): Boolean =
+    withConnection { connection ->
+        connection
+            .prepareStatement(
+                """
+                UPDATE media_assets
+                SET private_renditions_ready_at = now()
+                WHERE id = ?
+                  AND deleted_at IS NULL
+                  AND content_verified_at IS NOT NULL
+                  AND private_renditions_ready_at IS NULL
+                """.trimIndent(),
+            ).use { statement ->
                 statement.setObject(1, mediaAssetId)
                 statement.executeUpdate() == 1
             }

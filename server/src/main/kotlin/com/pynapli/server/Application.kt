@@ -106,6 +106,7 @@ fun Application.module(dependencies: ServerDependencies = ServerDependencies.fro
     dependencies.dataRetentionWorker?.start()
     dependencies.mediaCleanupWorker?.start()
     dependencies.mediaThumbnailWorker?.start()
+    dependencies.mediaPrivateRenditionWorker?.start()
     dependencies.photoVerificationRetentionWorker?.start()
     dependencies.metInPersonBadgeWorker.start()
     dependencies.tonightSessionExpiryWorker.start()

@@ -94,4 +94,8 @@ data class MediaAssetDto(
     // Server-issued content URL (a short-lived signed GET in production); null for local-dev where
     // the client builds the URL itself. Authorized callers only — grant checks run before this is set.
     val contentUrl: String? = null,
+    // Private album photos only: a 480 px copy for the album grid (a short-lived signed GET), set only
+    // when the server has made it. For a viewer other than the owner, [contentUrl] is then the 1080 px
+    // copy, never the original. Null for profile photos and older servers: use [contentUrl].
+    val thumbnailUrl: String? = null,
 )

@@ -15,7 +15,7 @@ The code side of the security audit (SEC-1 to SEC-7) is merged on main. What's l
 ## 2. Storage and database (before real member data)
 
 - [ ] **Media bucket** (SEC-3, row A9):
-  - CORS that allows `x-goog-content-length-range`;
+  - CORS that allows `x-goog-content-length-range` and `Cache-Control`;
   - lifecycle rules: `uploads/` deleted after 2 days, exports after 7 days;
   - the service account has delete permission;
   - versioning or soft delete set as A9 says.

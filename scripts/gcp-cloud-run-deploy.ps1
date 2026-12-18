@@ -37,6 +37,14 @@
     [string]$RedisUrl = "",
     [string]$RedisPasswordSecretName = "",
     [string]$RedisTlsCaCertSecretName = "",
+    # Optional Cloud CDN for the two public photo renditions (infra/cdn/README.md). Default signed_gcs leaves
+    # delivery as direct GCS V4 signed URLs. With cdn, all three CDN values are required: the base URL
+    # (https://media.pynapli.com), the signing key name, and a Secret Manager secret holding the base64url key.
+    [ValidateSet("signed_gcs", "cdn")]
+    [string]$MediaDeliveryProvider = "signed_gcs",
+    [string]$MediaCdnBaseUrl = "",
+    [string]$MediaCdnSigningKeyName = "",
+    [string]$MediaCdnSigningKeySecret = "",
     [string]$VpcConnector = "",
     [string]$ServiceAccount = "",
     [int]$MinInstances = 0,
@@ -98,6 +106,18 @@ if ($ServiceAccount -match 'firebase-adminsdk|-compute@developer\.gserviceaccoun
     throw "Refusing to run Cloud Run as a broad default or Firebase Admin SDK service account ($ServiceAccount). Use the pynapli-api runtime account."
 }
 
+if ($MediaDeliveryProvider -eq "cdn") {
+    $cdnValues = @{
+        MediaCdnBaseUrl = $MediaCdnBaseUrl
+        MediaCdnSigningKeyName = $MediaCdnSigningKeyName
+        MediaCdnSigningKeySecret = $MediaCdnSigningKeySecret
+    }
+    $cdnMissing = @($cdnValues.GetEnumerator() | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.Value) } | ForEach-Object { $_.Key })
+    if ($cdnMissing.Count -gt 0) {
+        throw "MediaDeliveryProvider cdn requires: $($cdnMissing -join ', ')."
+    }
+}
+
 $envVars = @(
     "PYNAPLI_ENV=$Environment",
     "PYNAPLI_SERVER_PORT=8080",
@@ -121,6 +141,13 @@ if (-not [string]::IsNullOrWhiteSpace($FirebaseProjectId)) {
 
 if (-not [string]::IsNullOrWhiteSpace($MediaStorageBucket)) {
     $envVars += "PYNAPLI_MEDIA_STORAGE_BUCKET=$MediaStorageBucket"
+}
+
+# Always written (--update-env-vars merges), so a redeploy with signed_gcs really rolls a cdn service back.
+$envVars += "PYNAPLI_MEDIA_DELIVERY_PROVIDER=$MediaDeliveryProvider"
+if ($MediaDeliveryProvider -eq "cdn") {
+    $envVars += "PYNAPLI_MEDIA_CDN_BASE_URL=$MediaCdnBaseUrl"
+    $envVars += "PYNAPLI_MEDIA_CDN_SIGNING_KEY_NAME=$MediaCdnSigningKeyName"
 }
 
 if (-not [string]::IsNullOrWhiteSpace($AppCheckProjectNumber)) {
@@ -182,6 +209,10 @@ if (-not [string]::IsNullOrWhiteSpace($RedisPasswordSecretName)) {
 # A PEM holds no commas, so it is safe in the comma-joined flag; it is a secret only to keep it versioned.
 if (-not [string]::IsNullOrWhiteSpace($RedisTlsCaCertSecretName)) {
     $secretVars += "PYNAPLI_REDIS_TLS_CA_CERT=${RedisTlsCaCertSecretName}:latest"
+}
+# The CDN key value (base64url, no commas) is a secret; the key name is not, and is an env var above.
+if ($MediaDeliveryProvider -eq "cdn") {
+    $secretVars += "PYNAPLI_MEDIA_CDN_SIGNING_KEY_BASE64URL=${MediaCdnSigningKeySecret}:latest"
 }
 
 $deployArgs = @(

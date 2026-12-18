@@ -38,6 +38,8 @@ fun Application.configureMediaRoutes(
                     val assetId = call.authorizedLocalGet(localUrlSigner, LocalMediaUrlSigner.RENDITION_ORIGINAL)
                     val content = storage.loadUpload(assetId.toString())
                     call.response.headers.append("X-Content-Type-Options", "nosniff")
+                    // Private bytes: HttpPlugin leaves local downloads cacheable, so say no-store here (as GCS does).
+                    call.response.headers.append(HttpHeaders.CacheControl, MediaCachePolicy.PRIVATE)
                     call.respondBytes(
                         bytes = content.bytes,
                         contentType = ContentType.parse(content.contentType),
@@ -60,6 +62,29 @@ fun Application.configureMediaRoutes(
                     call.response.headers.append("X-Content-Type-Options", "nosniff")
                     call.respondBytes(
                         bytes = storage.loadCard(assetId.toString()),
+                        contentType = ContentType.Image.JPEG,
+                    )
+                }
+
+                // Slice 3: the server-made private album / chat photo renditions. Read-only; no route writes them.
+                get("/local/{assetId}/private-thumb") {
+                    val assetId = call.authorizedLocalGet(localUrlSigner, LocalMediaUrlSigner.RENDITION_PRIVATE_THUMB)
+                    call.response.headers.append("X-Content-Type-Options", "nosniff")
+                    // Private bytes: HttpPlugin leaves local downloads cacheable, so say no-store here (as GCS does).
+                    call.response.headers.append(HttpHeaders.CacheControl, MediaCachePolicy.PRIVATE)
+                    call.respondBytes(
+                        bytes = storage.loadPrivateRendition(assetId.toString(), LocalPrivateRendition.THUMB),
+                        contentType = ContentType.Image.JPEG,
+                    )
+                }
+
+                get("/local/{assetId}/private-view") {
+                    val assetId = call.authorizedLocalGet(localUrlSigner, LocalMediaUrlSigner.RENDITION_PRIVATE_VIEW)
+                    call.response.headers.append("X-Content-Type-Options", "nosniff")
+                    // Private bytes: HttpPlugin leaves local downloads cacheable, so say no-store here (as GCS does).
+                    call.response.headers.append(HttpHeaders.CacheControl, MediaCachePolicy.PRIVATE)
+                    call.respondBytes(
+                        bytes = storage.loadPrivateRendition(assetId.toString(), LocalPrivateRendition.VIEW),
                         contentType = ContentType.Image.JPEG,
                     )
                 }

@@ -354,6 +354,9 @@ data class MessageRecord(
     // (at least one did, and none is outstanding). The mapper shows the latter to the sender only.
     val viewOnce: Boolean = false,
     val viewOnceAllOpened: Boolean = false,
+    // Slice 3: the photo's private renditions (480 px, 1080 px) exist. A recipient then gets the copies, never the
+    // sender's original. Only the read queries load it; a record built elsewhere (send, replay) reads as false.
+    val mediaRenditionsReady: Boolean = false,
     // RT-4 review: a send answered with an earlier message (an idempotency-key replay, or the sender's own
     // keyless retry of a chat photo). The original send already published whatever it was allowed to, so
     // the service publishes nothing for a replay: no delta, no push, no act toward the recipient.

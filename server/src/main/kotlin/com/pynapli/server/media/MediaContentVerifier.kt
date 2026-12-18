@@ -87,6 +87,8 @@ object MediaContentSniffer {
  * staged original is deleted. Reads and decodes run at most [concurrency] at a time (decodes on
  * [Dispatchers.Default]). The row is claimed first (V181) and the clean-copy write is create-only, so
  * concurrent checks of one asset never both write.
+ * Slice 3: a private album or chat photo also gets its two private renditions ([MediaPrivateRenditions])
+ * from the same decode, written after the clean copy is recorded; best effort (see storePrivateRenditions).
  * Logs carry the asset id and an outcome word only.
  */
 class StoredMediaContentVerifier(
@@ -152,7 +154,9 @@ class StoredMediaContentVerifier(
         val mediaAssetId = row.mediaAssetId
         // The permit covers the read as well as the decode, so at most [concurrency] staged originals
         // (up to maxImageBytes each) are in memory at once, however many requests are waiting.
-        val clean =
+        // Slice 3: a private album or chat photo also gets its two private renditions from this same decode.
+        val wantsPrivate = row.intendedAlbumKind in MediaPrivateRenditions.ALBUM_KINDS
+        val rendered =
             permits.withPermit {
                 val original = readStaged(row, stagedKey)
                 when (MediaContentSniffer.imageFormat(original)) {
@@ -161,11 +165,14 @@ class StoredMediaContentVerifier(
                     else -> reject(row, "INVALID_MEDIA_CONTENT")
                 }
                 try {
-                    withContext(Dispatchers.Default) { renderer.renderClean(original) }
+                    withContext(Dispatchers.Default) {
+                        if (wantsPrivate) renderer.renderCleanWithPrivate(original) else RenderedCleanWithPrivate(renderer.renderClean(original), null)
+                    }
                 } catch (error: ThumbnailRenderException) {
                     reject(row, if (error.reason == "TOO_MANY_PIXELS") "MEDIA_IMAGE_TOO_LARGE" else "INVALID_MEDIA_CONTENT")
                 }
             }
+        val clean = rendered.clean
         try {
             store.write(row.storageBucket, row.storageObjectKey, mediaAssetId, clean.bytes, CLEAN_CONTENT_TYPE)
         } catch (error: CancellationException) {
@@ -183,7 +190,35 @@ class StoredMediaContentVerifier(
         repository.recordContentVerified(row.ownerUserId, mediaAssetId, CLEAN_CONTENT_TYPE, clean.bytes.size.toLong(), clean.width, clean.height)
         deleteStaged(row)
         logger.info("Media content verified for asset {}", mediaAssetId)
+        val renditions = rendered.renditions
+        if (renditions != null) {
+            storePrivateRenditions(row, renditions)
+        } else if (wantsPrivate) {
+            // Left for the backfill (MediaPrivateRenditionWorker); viewers get the clean original meanwhile.
+            logger.info("Media private renditions not rendered for asset {}", mediaAssetId)
+        }
         return MediaContentOutcome.CLEAN_IMAGE
+    }
+
+    /**
+     * Slice 3, best effort: writes both private renditions, then marks them ready. A failure never fails
+     * the upload or the send (the clean copy is already recorded); ready_at stays null and
+     * [MediaPrivateRenditionWorker] tries again. Objects written before a failure are harmless: viewers
+     * get no URL for them until ready_at is set, and the purge deletes them with the asset.
+     */
+    private suspend fun storePrivateRenditions(
+        row: MediaContentCheckRow,
+        renditions: RenderedPrivate,
+    ) {
+        try {
+            store.writeDerived(row.storageBucket, mediaPrivateThumbnailObjectKey(row.mediaAssetId), row.mediaAssetId, renditions.thumbnail.bytes)
+            store.writeDerived(row.storageBucket, mediaPrivateViewObjectKey(row.mediaAssetId), row.mediaAssetId, renditions.view.bytes)
+            repository.markPrivateRenditionsReady(row.mediaAssetId)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            logger.warn("Media private renditions write failed for asset {} ({})", row.mediaAssetId, error.javaClass.simpleName)
+        }
     }
 
     private suspend fun readStaged(

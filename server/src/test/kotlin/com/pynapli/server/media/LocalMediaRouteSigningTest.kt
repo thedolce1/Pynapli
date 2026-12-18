@@ -6,6 +6,7 @@ import com.pynapli.server.plugins.configureStatusPages
 import io.ktor.client.request.get
 import io.ktor.client.request.put
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
@@ -129,6 +130,54 @@ class LocalMediaRouteSigningTest {
                 val served = client.get(resolver.publicContentUrl(assetId).removePrefix("http://localhost"))
                 assertEquals(HttpStatusCode.OK, served.status)
                 assertEquals("nosniff", served.headers["X-Content-Type-Options"])
+                // The original route serves private album and chat originals too: never cacheable.
+                assertEquals("private, no-store", served.headers["Cache-Control"])
+            }
+        } finally {
+            root.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun thePrivateRenditionRoutesServeOnlyTheirOwnSignedRendition() {
+        val root = Files.createTempDirectory("slice3-local-routes")
+        val storage = LocalMediaUploadStorage(root)
+        val resolver = LocalMediaAssetUrlResolver("http://localhost", urlSigner = signer)
+        storage.saveClean(assetId, "image/jpeg", byteArrayOf(1, 1, 1))
+        storage.savePrivateRendition(assetId, LocalPrivateRendition.THUMB, byteArrayOf(4, 8, 0))
+        storage.savePrivateRendition(assetId, LocalPrivateRendition.VIEW, byteArrayOf(1, 0, 8, 0))
+        try {
+            testApplication {
+                application {
+                    configureSerialization()
+                    configureStatusPages()
+                    configureMediaRoutes(
+                        authService = mockk<AuthService>(relaxed = true),
+                        mediaService = mockk(relaxed = true),
+                        localUploadStorage = storage,
+                        localUrlSigner = signer,
+                    )
+                }
+                val thumbUrl = resolver.privateThumbnailContentUrl(assetId).removePrefix("http://localhost")
+                val viewUrl = resolver.privateViewContentUrl(assetId).removePrefix("http://localhost")
+                assertTrue(thumbUrl.startsWith("/v1/media/uploads/local/$assetId/private-thumb?"), thumbUrl)
+                assertTrue(viewUrl.startsWith("/v1/media/uploads/local/$assetId/private-view?"), viewUrl)
+
+                val thumb = client.get(thumbUrl)
+                assertEquals(HttpStatusCode.OK, thumb.status)
+                assertTrue(byteArrayOf(4, 8, 0).contentEquals(thumb.readRawBytes()))
+                assertEquals("nosniff", thumb.headers["X-Content-Type-Options"])
+                assertEquals("private, no-store", thumb.headers["Cache-Control"])
+                val view = client.get(viewUrl)
+                assertTrue(byteArrayOf(1, 0, 8, 0).contentEquals(view.readRawBytes()))
+                assertEquals("private, no-store", view.headers["Cache-Control"])
+
+                // A rendition's signature opens nothing else: not the other copy, not the original.
+                val thumbQuery = thumbUrl.substringAfter('?')
+                val viewQuery = viewUrl.substringAfter('?')
+                assertEquals(HttpStatusCode.Forbidden, client.get("/v1/media/uploads/local/$assetId/private-view?$thumbQuery").status)
+                assertEquals(HttpStatusCode.Forbidden, client.get("/v1/media/uploads/local/$assetId?$viewQuery").status)
+                assertEquals(HttpStatusCode.Forbidden, client.get("/v1/media/uploads/local/$assetId/private-thumb").status)
             }
         } finally {
             root.toFile().deleteRecursively()
