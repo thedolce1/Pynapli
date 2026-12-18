@@ -13,9 +13,11 @@ import com.android.billingclient.api.Purchase
 import com.android.billingclient.api.PurchasesUpdatedListener
 import com.android.billingclient.api.QueryProductDetailsParams
 import com.android.billingclient.api.QueryPurchasesParams
+import com.pynapli.app.store.DeviceStoreSubscription
 import com.pynapli.app.store.PurchaseLock
 import com.pynapli.app.store.StorePurchaseGateway
 import com.pynapli.app.store.StorePurchaseResult
+import com.pynapli.app.store.existingStoreSubscriptionRefusal
 import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.PynapliApiClient
@@ -105,7 +107,9 @@ class AndroidPlayBillingPurchaseGateway(
         if (connection.responseCode != BillingClient.BillingResponseCode.OK) {
             return billingFailure("BILLING_UNAVAILABLE", connection.debugMessage.ifBlank { "Google Play Billing is unavailable." })
         }
-        existingSubscriptionRefusal()?.let { return it }
+        // Read first: the refusal below tells this member's own subscription from another account's.
+        val accountId = obfuscatedAccountId() ?: return accountIdUnavailable()
+        existingSubscriptionRefusal(accountId)?.let { return it }
 
         val productDetailsResult = queryProductDetails(productId)
         if (productDetailsResult is AppResult.Failure) return productDetailsResult
@@ -115,7 +119,6 @@ class AndroidPlayBillingPurchaseGateway(
                 ?.firstOrNull()
                 ?.offerToken
                 ?: return billingFailure("BILLING_OFFER_UNAVAILABLE", "This subscription offer is not available yet.")
-        val accountId = obfuscatedAccountId() ?: return accountIdUnavailable()
 
         val params =
             BillingFlowParams
@@ -138,28 +141,36 @@ class AndroidPlayBillingPurchaseGateway(
      * SUB-0 (defence in depth behind the Store's own checks): this Google Play account already holds a
      * Pynapli subscription, paid or pending, so a new checkout would start a second, parallel one and
      * charge twice. That includes one the server hasn't seen yet (Play charged but the submit failed)
-     * and one bought by another Pynapli account on the same Google account. Fails closed: when Play
-     * can't say, no checkout. Null when checkout may open.
+     * and one bought by another Pynapli account on the same Google account (told apart by the
+     * obfuscated account id Play returns on the purchase, so the member isn't sent to a Restore the
+     * server would refuse). Fails closed: when Play can't say, no checkout. Null when checkout may open.
      */
-    private suspend fun existingSubscriptionRefusal(): AppResult.Failure? {
+    private suspend fun existingSubscriptionRefusal(memberAccountId: String): AppResult.Failure? {
         val purchases =
             when (val result = querySubscriptionPurchases()) {
                 is AppResult.Success -> result.value
                 is AppResult.Failure ->
                     return billingFailure("BILLING_SUBSCRIPTIONS_UNKNOWN", "Couldn't check your Google Play subscriptions. Try again in a moment.")
             }
-        val existing =
-            purchases.any { purchase ->
-                purchase.purchaseState == Purchase.PurchaseState.PURCHASED || purchase.purchaseState == Purchase.PurchaseState.PENDING
-            }
-        return if (existing) {
-            billingFailure(
-                "BILLING_SUBSCRIPTION_EXISTS",
-                "This Google Play account already has a Pynapli subscription. Tap Restore, or manage it in Google Play.",
-            )
-        } else {
-            null
+        return existingStoreSubscriptionRefusal(
+            onDevice = purchases.mapNotNull { it.toDeviceStoreSubscription() },
+            memberAccountId = memberAccountId,
+        )
+    }
+
+    private fun Purchase.toDeviceStoreSubscription(): DeviceStoreSubscription? =
+        when (purchaseState) {
+            Purchase.PurchaseState.PURCHASED -> DeviceStoreSubscription(purchased = true, obfuscatedAccountId = accountIdentifiers?.obfuscatedAccountId)
+            Purchase.PurchaseState.PENDING -> DeviceStoreSubscription(purchased = false, obfuscatedAccountId = accountIdentifiers?.obfuscatedAccountId)
+            else -> null
         }
+
+    override suspend fun subscriptionOnDevice(): Boolean? {
+        // Check-only, like the quiet sync: a checkout in progress answers for itself.
+        if (purchaseLock.isHeld) return null
+        if (ensureConnected().responseCode != BillingClient.BillingResponseCode.OK) return null
+        val purchases = (querySubscriptionPurchases() as? AppResult.Success)?.value ?: return null
+        return purchases.any { it.toDeviceStoreSubscription() != null }
     }
 
     /**

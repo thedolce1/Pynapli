@@ -21,6 +21,8 @@ data class StoreUiState(
     val isRestoringPurchases: Boolean = false,
     val purchaseMessage: String? = null,
     val errorMessage: String? = null,
+    // The code behind [errorMessage]; written and cleared with it.
+    val errorCode: String? = null,
     // When the running Boost ends (ISO-8601); null when none is on.
     val activeBoostEndsAt: String? = null,
     val isActivatingBoost: Boolean = false,
@@ -33,7 +35,8 @@ data class StoreUiState(
     val ownSubscription: OwnSubscriptionDto? = null,
     // SUB-0: a subscription checkout came back paid or pending, and no load has shown the plan yet
     // (pending payment, verification pending, or the reload failed). Tier checkout stays closed until
-    // a successful load shows a paid plan or an own subscription.
+    // a successful load shows a paid plan or an own subscription, the device's store shows no bought or
+    // pending subscription, or the hold times out (StoreStateHolder).
     val subscriptionPurchasePending: Boolean = false,
 ) {
     val currentTier: String get() = entitlement?.tier ?: SubscriptionTier.FREE
@@ -52,6 +55,10 @@ data class StoreUiState(
     // SUB-0: a new tier checkout would start a second, parallel subscription (charged twice), so it is
     // refused from every surface; changing plan is the platform's job.
     val tierPurchaseBlocked: Boolean get() = hasPaidPlan || ownSubscription != null || subscriptionPurchasePending
+
+    // SUB-0: the error is a refused subscription checkout the platform's subscription page resolves.
+    val errorOffersManageSubscriptions: Boolean
+        get() = errorMessage != null && errorCode != null && errorCode in StoreSubscriptionErrorCodes.offerManageSubscriptions
 
     fun balanceFor(inventoryType: String): Int = balances.firstOrNull { it.inventoryType == inventoryType }?.quantity ?: 0
 }

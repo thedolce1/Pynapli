@@ -167,21 +167,15 @@ internal fun CurrentPlanRow(
     val paid = entitlement != null && entitlement.tier != SubscriptionTier.FREE
     val ownPaid = paid && entitlement?.source == EntitlementSource.OWN_SUBSCRIPTION
     val hasOwn = ownPaid || ownSubscription != null
-    val includedGrant = paid && (entitlement?.source == EntitlementSource.PROMO || entitlement?.source == EntitlementSource.ADMIN)
-    val renewal =
-        entitlement?.endsAt?.storeDateLabel()?.takeIf { !includedGrant }?.let { date ->
-            when (entitlement.source) {
-                EntitlementSource.LINKED_PARTNER_BENEFIT -> "Through your partner's plan · renews $date"
-                EntitlementSource.OWN_SUBSCRIPTION -> "Renews $date unless cancelled"
-                else -> "Ends $date"
-            }
-        }
+    val renewal = currentPlanRenewalLine(entitlement, ownSubscription)
     val notes =
         currentPlanNotes(
             entitlement = entitlement,
             ownSubscription = ownSubscription,
             subscriptionPurchasePending = subscriptionPurchasePending,
         )
+    // SUB-0: a checkout still being confirmed always has something to tap (the store's own page).
+    val confirmingPurchase = !hasOwn && PURCHASE_CONFIRMING_LINE in notes
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier =
@@ -240,7 +234,40 @@ internal fun CurrentPlanRow(
             TextButton(onClick = onManageSubscription, modifier = Modifier.handCursor()) {
                 Text("Manage or cancel subscription")
             }
+        } else if (confirmingPurchase) {
+            TextButton(
+                onClick = onManageSubscription,
+                modifier = Modifier.handCursor().testTag(StoreTestTags.CONFIRMING_PURCHASE_MANAGE),
+            ) {
+                Text(CHECK_PURCHASE_IN_PLAY_LABEL)
+            }
         }
+    }
+}
+
+/**
+ * The date line under the current-plan card: when a partner's plan renews, when an own subscription
+ * renews (or, during a payment problem, that it ends unless the payment is fixed), when anything else
+ * ends. Null for a promo/admin plan (its note says it) or when there is no date.
+ */
+internal fun currentPlanRenewalLine(
+    entitlement: SubscriptionEntitlementDto?,
+    ownSubscription: OwnSubscriptionDto?,
+): String? {
+    val paid = entitlement != null && entitlement.tier != SubscriptionTier.FREE
+    val includedGrant = paid && (entitlement?.source == EntitlementSource.PROMO || entitlement?.source == EntitlementSource.ADMIN)
+    if (includedGrant) return null
+    val date = entitlement?.endsAt?.storeDateLabel() ?: return null
+    return when (entitlement?.source) {
+        EntitlementSource.LINKED_PARTNER_BENEFIT -> "Through your partner's plan · renews $date"
+        EntitlementSource.OWN_SUBSCRIPTION ->
+            // SUB-0: in grace Google retries the charge; it only renews if the payment is fixed.
+            if (ownSubscription?.state == OwnSubscriptionState.PAYMENT_ISSUE) {
+                "Ends $date unless your payment is fixed"
+            } else {
+                "Renews $date unless cancelled"
+            }
+        else -> "Ends $date"
     }
 }
 
@@ -309,10 +336,12 @@ internal fun StoreSectionTitle(
 internal fun StoreMessageRow(
     message: String?,
     error: String?,
+    // SUB-0: shown next to an error the platform's subscription page resolves (a refused checkout).
+    onManageSubscription: (() -> Unit)? = null,
 ) {
     val text = error ?: message ?: return
     val color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
-    Box(
+    Column(
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -320,7 +349,6 @@ internal fun StoreMessageRow(
                 .clip(PynapliShape.CardShape)
                 .background(PynapliColors.SurfaceRaised)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-        contentAlignment = Alignment.CenterStart,
     ) {
         Text(
             text = text,
@@ -329,6 +357,14 @@ internal fun StoreMessageRow(
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
         )
+        if (error != null && onManageSubscription != null) {
+            TextButton(
+                onClick = onManageSubscription,
+                modifier = Modifier.handCursor().testTag(StoreTestTags.ERROR_MANAGE_SUBSCRIPTIONS),
+            ) {
+                Text(MANAGE_IN_PLAY_LABEL)
+            }
+        }
     }
 }
 
@@ -440,10 +476,13 @@ internal const val INCLUDED_PLAN_OWN_SUBSCRIPTION_LINE = "Your own subscription 
 internal const val PAYMENT_ISSUE_LINE = "There's a problem with your payment. Fix it in Google Play."
 internal const val OWN_SUBSCRIPTION_PENDING_LINE = "Your subscription isn't active yet, or is paused. Check it in Google Play."
 internal const val PURCHASE_CONFIRMING_LINE = "We're confirming your purchase. This can take a few minutes."
+internal const val CHECK_PURCHASE_IN_PLAY_LABEL = "Check it in Google Play"
 
 internal object StoreTestTags {
     const val LIST = "store-list"
     const val PAYWALL_SHEET = "store-paywall-sheet"
     const val CLOSE = "store-close"
     const val PARTNER_BENEFIT = "store-partner-benefit"
+    const val CONFIRMING_PURCHASE_MANAGE = "store-confirming-purchase-manage"
+    const val ERROR_MANAGE_SUBSCRIPTIONS = "store-error-manage-subscriptions"
 }

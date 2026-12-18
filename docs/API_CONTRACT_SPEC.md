@@ -896,7 +896,7 @@ separately.
   puts a held plan's expiry in the past) until untouched for 100 days. It is present even when the
   plan grants nothing right now or a linked partner's plan covers the caller, so a client never offers
   a second, parallel checkout; it carries no ids, tokens or dates. Play ON_HOLD and PAUSED purchases
-  are stored as `pending` (grants nothing, re-checked by the sync), a cancelled pending purchase as
+  are stored as `pending` (grants nothing, re-checked by the sync on its normal stale cadence), a cancelled pending purchase as
   `expired`.
 - `POST /v1/subscriptions/dev/purchases` is local/dev only: `403 DEV_STORE_PURCHASES_DISABLED` unless
   `PYNAPLI_DEV_STORE_PURCHASES_ENABLED=true` (off by default even locally since SEC-4; production-like

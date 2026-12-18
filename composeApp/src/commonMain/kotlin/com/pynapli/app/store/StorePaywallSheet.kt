@@ -34,13 +34,13 @@ enum class StorePaywallFocus {
     Boosts,
 }
 
+// SUB-0: the "To switch plans, cancel in Google Play" line after the plans: own paid plan, mobile only.
+internal fun StoreUiState.showsSwitchPlansNote(purchasesAvailable: Boolean): Boolean = purchasesAvailable && isOnOwnPaidPlan
+
 /**
  * The Store list row [focus] scrolls to, mirroring the item order in [StoreScreen]'s list, or null
  * when the store hasn't loaded what it should land on (then the sheet opens at the top).
  */
-// SUB-0: the "To switch plans, cancel in Google Play" line after the plans: own paid plan, mobile only.
-internal fun StoreUiState.showsSwitchPlansNote(purchasesAvailable: Boolean): Boolean = purchasesAvailable && isOnOwnPaidPlan
-
 internal fun storeListIndexFor(
     focus: StorePaywallFocus,
     state: StoreUiState,

@@ -109,6 +109,7 @@ private fun StoreScreenContent(
         StoreMessageRow(
             message = state.purchaseMessage,
             error = state.errorMessage.takeIf { state.tiers.isNotEmpty() },
+            onManageSubscription = onManageSubscription.takeIf { state.errorOffersManageSubscriptions && purchasesAvailable },
         )
 
         when {

@@ -139,6 +139,8 @@ fun PynapliApp(
                 graph.playingTonightStateHolder?.clearForSignOut()
                 // And its Boost (balance, countdown, report).
                 graph.boostStateHolder?.clear()
+                // And its Store: plan, own subscription, balances and any "confirming your purchase" hold.
+                graph.storeStateHolder.clearForSignOut()
             }
         }
         PynapliAppEffects(

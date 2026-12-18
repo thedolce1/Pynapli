@@ -18,6 +18,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TestTimeSource
 
 class StoreStateHolderTest {
     @Test
@@ -304,6 +307,121 @@ class StoreStateHolderTest {
             assertFalse(stateHolder.state.value.tierPurchaseBlocked)
             assertEquals("Purchase canceled.", stateHolder.state.value.errorMessage)
         }
+
+    @Test
+    fun aCancelledPendingPaymentEndsTheHoldOnceTheStoreShowsNothing() =
+        runTest {
+            val repository = FakeStoreRepository(firstEntitlementTier = SubscriptionTier.FREE, refreshedEntitlementTier = SubscriptionTier.FREE)
+            val gateway =
+                FakeStorePurchaseGateway().apply {
+                    purchaseResult = StorePurchaseResult(message = "Purchase is pending in Google Play.", refreshEntitlement = false)
+                    onDevice = true
+                }
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+            assertTrue(stateHolder.state.value.subscriptionPurchasePending)
+
+            // Still waiting for payment at the store: the hold stays.
+            stateHolder.restorePurchases()
+            assertTrue(stateHolder.state.value.subscriptionPurchasePending)
+
+            // The buyer cancelled it in Play: Restore finds nothing bought or pending, the reload asks the
+            // store, and Choose comes back.
+            gateway.onDevice = false
+            gateway.restoreResult = StorePurchaseResult(message = "No active Google Play subscriptions found.")
+            stateHolder.restorePurchases()
+            assertFalse(stateHolder.state.value.subscriptionPurchasePending)
+            assertFalse(stateHolder.state.value.tierPurchaseBlocked)
+            stateHolder.purchase(socialTier())
+            assertEquals(2, gateway.purchaseCount)
+        }
+
+    @Test
+    fun aStoreThatCantSayKeepsTheHoldUntilItTimesOut() =
+        runTest {
+            val clock = TestTimeSource()
+            val repository = FakeStoreRepository(firstEntitlementTier = SubscriptionTier.FREE, refreshedEntitlementTier = SubscriptionTier.FREE)
+            val gateway =
+                FakeStorePurchaseGateway().apply {
+                    purchaseResult = StorePurchaseResult(message = "Purchase is pending in Google Play.", refreshEntitlement = false)
+                    onDevice = null
+                }
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway, timeSource = clock)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+
+            clock += SUBSCRIPTION_PURCHASE_PENDING_TIMEOUT - 1.seconds
+            stateHolder.load()
+            assertTrue(stateHolder.state.value.subscriptionPurchasePending)
+
+            // Past the time box the next load drops it, even with a failed reload.
+            clock += 2.seconds
+            repository.failLoads = true
+            stateHolder.load()
+            assertFalse(stateHolder.state.value.subscriptionPurchasePending)
+            assertFalse(stateHolder.state.value.tierPurchaseBlocked)
+
+            // A new checkout starts a fresh time box.
+            repository.failLoads = false
+            stateHolder.purchase(selectTier())
+            assertEquals(2, gateway.purchaseCount)
+            clock += 5.minutes
+            stateHolder.load()
+            assertTrue(stateHolder.state.value.subscriptionPurchasePending)
+        }
+
+    @Test
+    fun signingOutForgetsThePlanAndAnyHold() =
+        runTest {
+            val repository =
+                FakeStoreRepository(
+                    firstEntitlementTier = SubscriptionTier.FREE,
+                    refreshedEntitlementTier = SubscriptionTier.FREE,
+                    firstOwnSubscription = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.PAYMENT_ISSUE),
+                )
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = FakeStorePurchaseGateway())
+
+            stateHolder.load()
+            assertTrue(stateHolder.state.value.tierPurchaseBlocked)
+
+            stateHolder.clearForSignOut()
+            assertEquals(StoreUiState(isLoading = true), stateHolder.state.value)
+            assertFalse(stateHolder.state.value.tierPurchaseBlocked)
+
+            // The next account (no subscription) loads clean.
+            repository.ownSubscriptionAfterFirstLoad = null
+            stateHolder.load()
+            assertNull(stateHolder.state.value.ownSubscription)
+            assertFalse(stateHolder.state.value.subscriptionPurchasePending)
+        }
+
+    @Test
+    fun aCheckoutRefusedForAnotherAccountsSubscriptionOffersThePlatformPage() =
+        runTest {
+            val repository = FakeStoreRepository(firstEntitlementTier = SubscriptionTier.FREE, refreshedEntitlementTier = SubscriptionTier.FREE)
+            val gateway = FakeStorePurchaseGateway().apply { purchaseFailureCode = StoreSubscriptionErrorCodes.SUBSCRIPTION_OTHER_ACCOUNT }
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+
+            assertEquals(StoreSubscriptionErrorCodes.SUBSCRIPTION_OTHER_ACCOUNT, stateHolder.state.value.errorCode)
+            assertTrue(stateHolder.state.value.errorOffersManageSubscriptions)
+            assertFalse(stateHolder.state.value.subscriptionPurchasePending)
+
+            // The next action's error (or none) never keeps the old link.
+            stateHolder.load()
+            assertNull(stateHolder.state.value.errorCode)
+            assertFalse(stateHolder.state.value.errorOffersManageSubscriptions)
+            gateway.purchaseFailureCode = null
+            gateway.purchaseFailure = true
+            stateHolder.purchase(selectTier())
+            assertEquals("BILLING_USER_CANCELED", stateHolder.state.value.errorCode)
+            assertFalse(stateHolder.state.value.errorOffersManageSubscriptions)
+        }
 }
 
 private class FakeStoreRepository(
@@ -369,9 +487,17 @@ private class FakeStorePurchaseGateway : StorePurchaseGateway {
 
     var purchaseResult = StorePurchaseResult(message = "Purchase sent for verification.")
     var purchaseFailure = false
+    var purchaseFailureCode: String? = null
+    var restoreResult = StorePurchaseResult(message = "Subscription restored.")
+
+    // What subscriptionOnDevice() answers (null: the store can't say).
+    var onDevice: Boolean? = null
+
+    override suspend fun subscriptionOnDevice(): Boolean? = onDevice
 
     override suspend fun purchase(tier: SubscriptionTierDto): AppResult<StorePurchaseResult> {
         purchaseCount += 1
+        purchaseFailureCode?.let { code -> return AppResult.Failure(AppError(code = code, message = "Refused: $code")) }
         if (purchaseFailure) return AppResult.Failure(AppError(code = "BILLING_USER_CANCELED", message = "Purchase canceled."))
         return AppResult.Success(purchaseResult)
     }
@@ -383,7 +509,7 @@ private class FakeStorePurchaseGateway : StorePurchaseGateway {
 
     override suspend fun restorePurchases(): AppResult<StorePurchaseResult> {
         restoreCount += 1
-        return AppResult.Success(StorePurchaseResult(message = "Subscription restored."))
+        return AppResult.Success(restoreResult)
     }
 }
 

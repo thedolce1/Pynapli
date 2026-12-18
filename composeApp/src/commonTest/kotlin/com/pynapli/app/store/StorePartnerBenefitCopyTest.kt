@@ -188,6 +188,26 @@ class StorePartnerBenefitCopyTest {
     }
 
     @Test
+    fun aPaymentProblemSaysThePlanEndsUnlessFixedNotThatItRenews() {
+        val endsAt = "2026-12-15T12:00:00Z"
+        val date = endsAt.storeDateLabel()
+        val ownWithDate = ownSelect.copy(endsAt = endsAt)
+        val held = OwnSubscriptionDto(SubscriptionTier.SELECT, OwnSubscriptionState.PAYMENT_ISSUE)
+        val active = OwnSubscriptionDto(SubscriptionTier.SELECT, OwnSubscriptionState.ACTIVE)
+
+        assertEquals("Ends $date unless your payment is fixed", currentPlanRenewalLine(ownWithDate, held))
+        assertEquals("Renews $date unless cancelled", currentPlanRenewalLine(ownWithDate, active))
+        assertEquals("Renews $date unless cancelled", currentPlanRenewalLine(ownWithDate, null))
+        // A partner-covered member's own held subscription doesn't change when the partner's plan renews.
+        assertEquals(
+            "Through your partner's plan · renews $date",
+            currentPlanRenewalLine(coveredByPartner.copy(endsAt = endsAt), held),
+        )
+        assertNull(currentPlanRenewalLine(promoSelect.copy(endsAt = endsAt), null))
+        assertNull(currentPlanRenewalLine(ownSelect.copy(endsAt = null), held))
+    }
+
+    @Test
     fun theLinkComesFromTheLoadedProfileLinks() {
         val link =
             ProfileLinkUi(

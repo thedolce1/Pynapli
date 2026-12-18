@@ -11,14 +11,18 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliTheme
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.EntitlementSource
 import com.pynapli.shared.network.dto.OwnSubscriptionDto
@@ -269,6 +273,63 @@ class StoreScreenInteractionTest {
             onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
             onAllNodesWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).assertCountEquals(0)
         }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aCheckoutBeingConfirmedAlwaysHasSomethingToTap() =
+        runComposeUiTest {
+            val repository = RefreshingStoreRepository()
+            val gateway =
+                RecordingStorePurchaseGateway().apply {
+                    tierResult = AppResult.Success(StorePurchaseResult(message = "Purchase is pending in Google Play.", refreshEntitlement = false))
+                }
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+            val openedUris = mutableListOf<String>()
+
+            setStoreContent(stateHolder, openedUris)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onAllNodesWithTag(StoreTestTags.CONFIRMING_PURCHASE_MANAGE, useUnmergedTree = true).assertCountEquals(0)
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
+            onAllNodesWithText("Choose", useUnmergedTree = true).onFirst().performClick()
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.subscriptionPurchasePending }
+
+            onNodeWithTag(StoreTestTags.LIST).performScrollToIndex(0)
+            onNodeWithText(PURCHASE_CONFIRMING_LINE, useUnmergedTree = true).assertExists()
+            onNodeWithTag(StoreTestTags.CONFIRMING_PURCHASE_MANAGE, useUnmergedTree = true).performClick()
+            waitForIdle()
+            assertEquals(listOf(MANAGE_SUBSCRIPTIONS_URL), openedUris)
+            assertEquals(1, gateway.tierPurchaseCount)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun anotherAccountsSubscriptionErrorShowsTheManageLink() =
+        runComposeUiTest {
+            val repository = RefreshingStoreRepository()
+            val gateway =
+                RecordingStorePurchaseGateway().apply {
+                    tierResult =
+                        AppResult.Failure(
+                            AppError(code = StoreSubscriptionErrorCodes.SUBSCRIPTION_OTHER_ACCOUNT, message = SUBSCRIPTION_OTHER_ACCOUNT_MESSAGE),
+                        )
+                }
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+            val openedUris = mutableListOf<String>()
+
+            setStoreContent(stateHolder, openedUris)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onAllNodesWithTag(StoreTestTags.ERROR_MANAGE_SUBSCRIPTIONS, useUnmergedTree = true).assertCountEquals(0)
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
+            onAllNodesWithText("Choose", useUnmergedTree = true).onFirst().performClick()
+            waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.errorMessage != null }
+
+            onNodeWithText(SUBSCRIPTION_OTHER_ACCOUNT_MESSAGE, useUnmergedTree = true).assertExists()
+            onNodeWithTag(StoreTestTags.ERROR_MANAGE_SUBSCRIPTIONS, useUnmergedTree = true).performClick()
+            waitForIdle()
+            assertEquals(listOf(MANAGE_SUBSCRIPTIONS_URL), openedUris)
+        }
 }
 
 @OptIn(ExperimentalTestApi::class)
@@ -326,9 +387,12 @@ private class RecordingStorePurchaseGateway : StorePurchaseGateway {
     var tierPurchaseCount = 0
         private set
 
+    // Overrides the tier checkout's answer (default: the plan is active).
+    var tierResult: AppResult<StorePurchaseResult>? = null
+
     override suspend fun purchase(tier: SubscriptionTierDto): AppResult<StorePurchaseResult> {
         tierPurchaseCount += 1
-        return AppResult.Success(StorePurchaseResult(message = "${tier.displayName} active."))
+        return tierResult ?: AppResult.Success(StorePurchaseResult(message = "${tier.displayName} active."))
     }
 
     override suspend fun purchaseProduct(product: PremiumProductDto): AppResult<StorePurchaseResult> {
