@@ -136,6 +136,8 @@ class StoreScreenInteractionTest {
             onNodeWithText("Pynapli Social", useUnmergedTree = true).assertExists()
             onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
 
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText(CHANGE_PLAN_LABEL))
+            onNodeWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).assertIsDisplayed()
             onNodeWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).performClick()
             waitForIdle()
             assertEquals(listOf(MANAGE_SUBSCRIPTIONS_URL), openedUris)

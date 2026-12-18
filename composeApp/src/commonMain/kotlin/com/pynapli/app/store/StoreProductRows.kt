@@ -49,8 +49,9 @@ internal fun StoreTierRow(
     val isCurrent = tier.tier == currentTier
     val isFree = tier.tier == SubscriptionTier.FREE
     val viewerHasPaidPlan = currentTier != SubscriptionTier.FREE
-    // Hero (flagship) emphasis only matters as an upsell — drop it once the viewer is on the plan.
-    val showHero = isHero && !isCurrent
+    // Hero (flagship) emphasis only matters as an upsell — drop it once the viewer is on the plan,
+    // or when a paid viewer can't act on it here (a partner's plan, promo, admin).
+    val showHero = isHero && !isCurrent && (!viewerHasPaidPlan || onChangePlan != null)
     val purchaseInFlight = pendingPurchaseTier != null || pendingPurchaseProductId != null || isRestoringPurchases
     val isPurchasing = pendingPurchaseTier == tier.tier
     val background =
