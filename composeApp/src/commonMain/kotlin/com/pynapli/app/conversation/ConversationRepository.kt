@@ -59,6 +59,8 @@ interface ConversationRepository {
         pixelHeight: Int?,
         bytes: ByteArray,
         viewOnce: Boolean = false,
+        // MC-6 (M31): one key per picked photo; a retried send whose answer was lost returns the first message.
+        clientIdempotencyKey: String? = null,
     ): AppResult<MessageDto>
 
     suspend fun revealMedia(messageId: String): AppResult<MessageDto>

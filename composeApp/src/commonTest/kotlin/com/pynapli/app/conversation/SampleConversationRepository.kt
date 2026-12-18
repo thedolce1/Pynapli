@@ -123,6 +123,7 @@ class SampleConversationRepository : ConversationRepository {
         pixelHeight: Int?,
         bytes: ByteArray,
         viewOnce: Boolean,
+        clientIdempotencyKey: String?,
     ): AppResult<MessageDto> =
         AppResult.Success(
             MessageDto(

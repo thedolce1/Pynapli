@@ -58,6 +58,7 @@ class ApiConversationRepository(
         pixelHeight: Int?,
         bytes: ByteArray,
         viewOnce: Boolean,
+        clientIdempotencyKey: String?,
     ): AppResult<MessageDto> {
         val slot =
             when (
@@ -82,7 +83,11 @@ class ApiConversationRepository(
 
         return apiClient.sendMediaMessage(
             conversationId,
-            SendMediaMessageRequestDto(mediaAssetId = slot.mediaAssetId, viewOnce = viewOnce),
+            SendMediaMessageRequestDto(
+                mediaAssetId = slot.mediaAssetId,
+                viewOnce = viewOnce,
+                clientIdempotencyKey = clientIdempotencyKey,
+            ),
         )
     }
 

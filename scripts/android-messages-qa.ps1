@@ -74,6 +74,21 @@ function Tap-ContentText {
     Write-Host "[tap] '$Text' (exact) at $($bounds.CenterX),$($bounds.CenterY)"
 }
 
+# MC-6 (M30): a message's Delete/Report live in a menu opened by a long press on the bubble.
+function LongPress-ContentText {
+    param(
+        [string]$Text,
+        [int]$TimeoutSeconds = $script:WaitSeconds
+    )
+
+    $wait = Wait-ForContentText $Text $TimeoutSeconds
+    $bounds = Get-Bounds $wait.Node
+    $x = "$($bounds.CenterX)"
+    $y = "$($bounds.CenterY)"
+    Invoke-Adb @("shell", "input", "swipe", $x, $y, $x, $y, "800") | Out-Null
+    Write-Host "[long-press] '$Text' (exact) at $x,$y"
+}
+
 function Assert-GoldenStage {
     param(
         [string]$StageName,
@@ -607,7 +622,7 @@ $threadProfilePeekXml = Capture-MessagesStage "threadProfilePeek" "04b_messages_
 Assert-TextPresent $threadProfilePeekXml "Kai" "Thread profile peek"
 Tap-Text "Close profile"
 # Wait for the composer itself to come back: that is what proves the profile peek actually closed.
-# The old @("FROM GRID", "Message") short-circuited on the nav tab and waited for nothing, so the
+# The old @("FROM GRID", "Message") (a context strip MC-6 removed) short-circuited on the nav tab and waited for nothing, so the
 # tap below could fire while the peek was still up.
 Wait-ForContentText "Message" 30 | Out-Null
 
@@ -623,6 +638,8 @@ $messageSentXml = Capture-MessagesStage "messageSent" "05_messages_sent"
 Assert-TextPresent $messageSentXml "qa" "Message send"
 Assert-TextPresent $messageSentXml "Sent" "Message send"
 
+LongPress-ContentText "qa"
+Wait-ForAnyText @("Delete message") 15 | Out-Null
 Tap-Text "Delete message"
 # Deleting asks first ("Delete this message? It will be removed for everyone in this chat.").
 Wait-ForAnyText @("Delete this message?") 15 | Out-Null

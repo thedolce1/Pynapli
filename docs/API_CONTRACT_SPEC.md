@@ -839,8 +839,13 @@ The anonymous-kind rules above apply on both platforms (`FcmMessageBuilderTest`)
 - Typing (`{ isTyping }`) is Select-only and silently no-ops without entitlement.
 - **Read receipts are server-masked:** a Social/Select sender sees `read` only when every active
   recipient is Social/Select eligible; Free viewers get `sent`.
+- **`MessageDto.clientIdempotencyKey` (MC-6) is the sender's own:** a message carries the key its send
+  used only when the viewer is its sender (send and replay answers, thread pages, the inbox
+  `lastMessage`); for everyone else it is null. A client matches it against its unconfirmed sends, so a
+  send whose answer was lost resolves to the delivered message instead of a "Not sent" bubble.
 - `/v1/messages/stream` emits recipient-scoped deltas. Create/delete/read/conversation-update deltas
-  trigger an HTTP refetch; typing deltas are short-lived hints with expiry.
+  trigger an HTTP refetch; typing deltas are short-lived hints with expiry. They carry ids, never a
+  message body or key.
 - Cursor, status/deliveryStatus and composer rules: [MESSAGING_SPEC.md](MESSAGING_SPEC.md).
 
 ### Media and private albums

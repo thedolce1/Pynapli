@@ -1,7 +1,12 @@
 package com.pynapli.app.grid
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -43,6 +48,22 @@ internal fun GridPullToRefresh(
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             content()
+        }
+    }
+}
+
+/**
+ * A22: a pull reaches the pull-to-refresh only through a scrollable child, so a message that fills the tab (empty,
+ * error) sits in a scroll container exactly its own height: nothing scrolls, but a pull on an empty tab reloads it
+ * (Activity, and the Messages inbox since MC-6).
+ * [content] gets the modifier that fills the tab.
+ */
+@Composable
+internal fun PullableFill(content: @Composable (Modifier) -> Unit) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val tabHeight = maxHeight
+        Box(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            content(Modifier.fillMaxWidth().height(tabHeight))
         }
     }
 }

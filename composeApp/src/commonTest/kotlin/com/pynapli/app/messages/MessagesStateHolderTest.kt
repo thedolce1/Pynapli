@@ -11,6 +11,9 @@ import com.pynapli.shared.network.dto.ConversationPartnerInviteResponseDto
 import com.pynapli.shared.network.dto.PartnerChatInviteDto
 import com.pynapli.shared.network.dto.PartnerChatInviteStatus
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -302,6 +305,69 @@ class MessagesStateHolderTest {
 
             assertEquals(listOf(afterDecline), stateHolder.state.value.conversations)
             assertFalse("conversation-1" in stateHolder.state.value.mutatingPartnerInviteConversationIds)
+        }
+
+    // MC-6: a pull to refresh flags itself while it runs (not isLoading, so the list never blanks), keeps the list, and
+    // a failure reaches the inbox banner (M16) instead of being swallowed like a background refresh's.
+    @Test
+    fun pullToRefreshFlagsWhileRunningAndSurfacesItsError() =
+        runTest {
+            val repository = FakeMessagesRepository(listOf(conversation("c1", ConversationParticipantStatus.ACTIVE)))
+            val holder = MessagesStateHolder(repository)
+            holder.load()
+
+            val gate = CompletableDeferred<Unit>()
+            repository.nextListGate = gate
+            repository.listFailure = AppError("NETWORK_ERROR", "Check your connection.")
+            val pulling = launch { holder.pullToRefresh() }
+            runCurrent()
+            assertTrue(holder.state.value.isPullRefreshing)
+            assertFalse(holder.state.value.isLoading)
+            assertEquals(
+                listOf("c1"),
+                holder.state.value.conversations
+                    .map { it.conversationId },
+            )
+
+            gate.complete(Unit)
+            pulling.join()
+            assertFalse(holder.state.value.isPullRefreshing)
+            assertEquals("Check your connection.", holder.state.value.errorMessage)
+            assertEquals(
+                listOf("c1"),
+                holder.state.value.conversations
+                    .map { it.conversationId },
+            )
+        }
+
+    // MC-6 review: sign-out empties the inbox, so the next account's tab title and app badge never start from the last
+    // one's unread count, and a fetch for the account that left never lands after it.
+    @Test
+    fun signOutClearsTheUnreadCountBehindTheTabTitle() =
+        runTest {
+            val repository = FakeMessagesRepository(listOf(conversation("c1", ConversationParticipantStatus.ACTIVE).copy(unreadCount = 4)))
+            val holder = MessagesStateHolder(repository)
+            holder.load()
+            assertEquals(4, holder.state.value.unreadCount)
+
+            val gate = CompletableDeferred<Unit>()
+            repository.nextListGate = gate
+            val lateRefresh = launch { holder.refreshSilently() }
+            runCurrent()
+            holder.clearForSignOut()
+
+            val signedIn = MutableStateFlow(true)
+            val unread = holder.state.map { it.unreadCount }
+            assertEquals("Pynapli", unreadTabTitle(unreadBadgeCount(signedIn, unread).first()))
+
+            gate.complete(Unit)
+            lateRefresh.join()
+            assertEquals(0, holder.state.value.unreadCount, "the old account's fetch never lands")
+            assertTrue(
+                holder.state.value.conversations
+                    .isEmpty(),
+            )
+            assertEquals("Pynapli", unreadTabTitle(unreadBadgeCount(signedIn, unread).first()))
         }
 }
 

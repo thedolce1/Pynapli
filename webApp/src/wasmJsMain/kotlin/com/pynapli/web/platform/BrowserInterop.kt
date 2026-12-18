@@ -69,6 +69,21 @@ internal fun onDocumentVisibilityChange(handler: (Boolean) -> Unit): Unit =
 
 internal fun documentVisible(): Boolean = js("document.visibilityState === 'visible'")
 
+internal fun setDocumentTitle(title: String): Unit = js("document.title = title")
+
+/**
+ * MC-6: the installed PWA's icon badge (Badging API). Feature-detected, since most browsers and every uninstalled tab
+ * lack it; zero clears it. A refused promise is ignored: the badge is a nicety, the tab title carries the count.
+ */
+internal fun setAppBadge(count: Int): Unit =
+    js(
+        """{
+        if (!('setAppBadge' in navigator)) { return; }
+        var pending = count > 0 ? navigator.setAppBadge(count) : navigator.clearAppBadge();
+        if (pending && pending.catch) { pending.catch(function () {}); }
+    }""",
+    )
+
 /** Calls [handler] whenever the browser window loses focus (`blur` on `window`). */
 internal fun onWindowBlur(handler: () -> Unit): Unit =
     js(

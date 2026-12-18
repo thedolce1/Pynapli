@@ -37,12 +37,36 @@ class ConversationStateHolder(
 
             override fun update(transform: (ConversationUiState) -> ConversationUiState) {
                 _state.update(transform)
+                retireDeliveredPending()
             }
 
             override fun set(value: ConversationUiState) {
                 _state.value = value
+                retireDeliveredPending()
             }
         }
+
+    /**
+     * MC-6: a pending or "Not sent" bubble whose key came back on one of the viewer's own messages (a refetch, a delta's
+     * refetch, an open, a send's answer) was delivered, its answer only lost: it leaves, so the thread never shows the
+     * message twice, once delivered and once "Not sent".
+     */
+    private fun retireDeliveredPending() {
+        val current = _state.value
+        val detail = current.detail ?: return
+        val delivered = detail.messages.mapNotNullTo(mutableSetOf()) { it.clientIdempotencyKey }
+        if (delivered.isEmpty()) return
+        val conversationId = detail.conversation.conversationId
+        messageActions.dropDelivered(conversationId, delivered)
+        if (current.pendingMessages.none { it.idempotencyKey in delivered }) return
+        _state.update { existing ->
+            if (existing.detail?.conversation?.conversationId != conversationId) {
+                existing
+            } else {
+                existing.copy(pendingMessages = existing.pendingMessages.filterNot { it.idempotencyKey in delivered })
+            }
+        }
+    }
 
     private val typingCoordinator = ConversationTypingCoordinator(repository, stateAccess)
     private val messageActions =
@@ -307,6 +331,8 @@ class ConversationStateHolder(
      * still the open one. Callers read the id before their request, so a late answer never closes a newer chat.
      */
     private fun endConversation(endedId: String) {
+        // MC-6: its unsent bubbles end with it, whether or not it is the open chat.
+        messageActions.forget(endedId)
         if (_state.value.detail
                 ?.conversation
                 ?.conversationId == endedId
@@ -517,6 +543,15 @@ class ConversationStateHolder(
         runQueuedRefresh()
     }
 
+    /** MC-6 (M31): sends a "Not sent" bubble again under its own idempotency key. */
+    suspend fun retryPendingMessage(idempotencyKey: String) {
+        messageActions.retryPendingMessage(idempotencyKey)
+        runQueuedRefresh()
+    }
+
+    /** MC-6 (M31): drops a "Not sent" bubble. */
+    fun discardPendingMessage(idempotencyKey: String) = messageActions.discardPendingMessage(idempotencyKey)
+
     suspend fun sendPhoto(media: PickedMediaForUpload) = messageActions.sendPhoto(media)
 
     /** MC-VO: arms (or disarms) "View once" for the next photo picked. */
@@ -540,10 +575,19 @@ class ConversationStateHolder(
         category: String,
     ) = messageActions.reportMessage(messageId, category)
 
+    /** Closes the chat. Its unsent bubbles stay (MC-6): reopening it shows them, and a late "Not sent" lands there. */
     fun dismiss() {
         typingCoordinator.reset()
-        messageActions.reset()
         startConversation(ConversationUiState())
+    }
+
+    /**
+     * MC-6: sign-out (or a session that died). The chat closes, and every unsent bubble and queued send of the account
+     * is dropped, so the next account on this device never sees that text or sends it as theirs.
+     */
+    fun clearForSignOut() {
+        messageActions.clearAll()
+        dismiss()
     }
 
     // Bumped by every startConversation, so an open's fetch that lands after a newer open (or a dismiss) is dropped.
@@ -560,8 +604,16 @@ class ConversationStateHolder(
         queuedMarkRead = false
         openingConversationId = null
         viewOnceActions.close()
-        stateAccess.set(fresh)
+        // MC-6: a chat opened with its id already known shows the sends still pending from an earlier open.
+        stateAccess.set(fresh.withPendingSendsOf(fresh.detail?.conversation?.conversationId))
     }
+
+    private fun ConversationUiState.withPendingSendsOf(conversationId: String?): ConversationUiState =
+        if (conversationId == null) {
+            this
+        } else {
+            copy(pendingMessages = messageActions.pendingFor(conversationId), isSending = messageActions.isSending(conversationId))
+        }
 
     private suspend fun openConversationDetail(
         conversationId: String,
@@ -594,13 +646,14 @@ class ConversationStateHolder(
                 // MC-VO review: a slow fetch from a superseded open never overwrites the newer conversation.
                 if (generation != openGeneration) return
                 stateAccess.update { current ->
-                    current.copy(
-                        detail = detail,
-                        titleOverride = titleForDetail(detail, current),
-                        isOpening = false,
-                        partnerInviteFeedback = null,
-                        errorMessage = null,
-                    )
+                    current
+                        .copy(
+                            detail = detail,
+                            titleOverride = titleForDetail(detail, current),
+                            isOpening = false,
+                            partnerInviteFeedback = null,
+                            errorMessage = null,
+                        ).withPendingSendsOf(detail.conversation.conversationId)
                 }
                 runQueuedRefresh()
             }
@@ -608,6 +661,7 @@ class ConversationStateHolder(
             is AppResult.Failure -> {
                 if (openedConversationId != null && result.error.code == CONVERSATION_NOT_FOUND) {
                     // Its row leaves even when a newer open superseded this one; only a current open closes.
+                    messageActions.forget(openedConversationId)
                     if (generation == openGeneration) dismiss()
                     onConversationEnded(openedConversationId)
                     return

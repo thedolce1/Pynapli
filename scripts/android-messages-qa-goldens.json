@@ -13,7 +13,7 @@
       }
     },
     "normalThread": {
-      "requiredTexts": ["Kai", "FROM GRID", "See you tonight", "Message"],
+      "requiredTexts": ["Kai", "See you tonight", "Message"],
       "forbiddenTexts": ["Request failed", "Illegal input", "Exception"],
       "image": {
         "minWidth": 320,
@@ -34,8 +34,8 @@
       }
     },
     "messageSent": {
-      "requiredTexts": ["Kai", "FROM GRID", "See you tonight", "qa", "Sent", "Delete message"],
-      "forbiddenTexts": ["Enter a message before sending.", "Request failed", "Illegal input", "Exception"],
+      "requiredTexts": ["Kai", "See you tonight", "qa", "Sent"],
+      "forbiddenTexts": ["Enter a message before sending.", "Not sent", "Request failed", "Illegal input", "Exception"],
       "image": {
         "minWidth": 320,
         "minHeight": 600,
@@ -45,7 +45,7 @@
       }
     },
     "messageDeleted": {
-      "requiredTexts": ["Kai", "FROM GRID", "See you tonight", "You deleted a message", "Message"],
+      "requiredTexts": ["Kai", "See you tonight", "You deleted a message", "Message"],
       "forbiddenTexts": ["qa", "Request failed", "Illegal input", "Exception"],
       "image": {
         "minWidth": 320,
@@ -78,12 +78,13 @@
       }
     },
     "invitedPartnerAccepted": {
+      "_note": "2026-12-17 MC-6: minNonBlackRatio 0.04 -> 0.025. The chat header lost its FROM GRID context strip (P4), so an empty group chat measures ~0.034 non-black (was ~0.071).",
       "requiredTexts": ["Noa", "Message"],
       "forbiddenTexts": ["Join us when you are ready.", "Joined chat", "You were invited to join this chat.", "Request failed", "Exception"],
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.04,
+        "minNonBlackRatio": 0.025,
         "maxBrightRatio": 0.35,
         "minColorBucketCount": 10
       }

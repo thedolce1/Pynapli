@@ -76,7 +76,6 @@ internal fun TypingIndicator(participants: List<TypingParticipantUi>) {
 internal fun Composer(
     draft: String,
     canSend: Boolean,
-    isSending: Boolean,
     isSendingPhoto: Boolean,
     isOverLimit: Boolean,
     remainingCharacters: Int,
@@ -105,7 +104,8 @@ internal fun Composer(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         }
-    val sendButtonActive = canSend || isSending
+    // MC-6 (M31): a send shows as a pending bubble in the thread, so the button never spins or locks.
+    val sendButtonActive = canSend
     val sendButtonColor =
         if (sendButtonActive) {
             MaterialTheme.colorScheme.primary
@@ -127,7 +127,7 @@ internal fun Composer(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         ViewOnceToggle(
-            enabled = !isSending && !isSendingPhoto,
+            enabled = !isSendingPhoto,
             checked = photoViewOnce,
             onCheckedChange = onPhotoViewOnceChange,
         )
@@ -138,8 +138,8 @@ internal fun Composer(
         ) {
             IconButton(
                 onClick = onPickPhoto,
-                enabled = !isSending && !isSendingPhoto,
-                modifier = Modifier.size(44.dp).handCursor(enabled = !isSending && !isSendingPhoto),
+                enabled = !isSendingPhoto,
+                modifier = Modifier.size(44.dp).handCursor(enabled = !isSendingPhoto),
             ) {
                 if (isSendingPhoto) {
                     CircularProgressIndicator(
@@ -158,7 +158,8 @@ internal fun Composer(
             OutlinedTextField(
                 value = draft,
                 onValueChange = onDraftChanged,
-                enabled = !isSending,
+                // MC-6 (M15): always enabled. Disabling it while sending dropped focus and closed the keyboard after
+                // every send; sendDraft guards double sends itself.
                 isError = errorMessage != null || isOverLimit,
                 placeholder = { Text("Message") },
                 modifier =
@@ -197,19 +198,11 @@ internal fun Composer(
                         .background(sendButtonColor)
                         .handCursor(enabled = canSend),
             ) {
-                if (isSending) {
-                    CircularProgressIndicator(
-                        color = sendContentColor,
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(22.dp),
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "Send message",
-                        tint = sendContentColor,
-                    )
-                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = "Send message",
+                    tint = sendContentColor,
+                )
             }
         }
         helperText?.let { text ->

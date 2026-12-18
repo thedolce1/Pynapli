@@ -59,9 +59,9 @@ class ViewOnceInteractionTest {
             onNodeWithText("View-once photo · Sent").assertExists()
             onNodeWithText("View-once photo · Opened").assertExists()
 
-            onNodeWithTag(ViewOnceTestTags.bubble("in-opened")).performClick()
-            onNodeWithTag(ViewOnceTestTags.bubble("out-sent")).performClick()
-            onNodeWithTag(ViewOnceTestTags.bubble("out-opened")).performClick()
+            onNodeWithTag(ViewOnceTestTags.bubble("in-opened"), useUnmergedTree = true).performClick()
+            onNodeWithTag(ViewOnceTestTags.bubble("out-sent"), useUnmergedTree = true).performClick()
+            onNodeWithTag(ViewOnceTestTags.bubble("out-opened"), useUnmergedTree = true).performClick()
             assertEquals(emptyList(), opened)
 
             onNodeWithTag(ViewOnceTestTags.bubble("in-new")).performClick()

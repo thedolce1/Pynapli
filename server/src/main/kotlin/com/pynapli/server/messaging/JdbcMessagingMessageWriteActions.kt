@@ -243,6 +243,7 @@ private fun Connection.findOwnSentMediaMessage(
         """
         SELECT messages.id, messages.conversation_id, messages.sender_user_id, messages.body, messages.created_at,
                messages.moderation_status, messages.deleted_at, messages.message_type, messages.media_asset_id,
+               messages.client_idempotency_key,
                $MESSAGE_REPLAY_MEDIA_COLUMNS
         FROM message_media_sends s
         JOIN messages ON messages.id = s.message_id
