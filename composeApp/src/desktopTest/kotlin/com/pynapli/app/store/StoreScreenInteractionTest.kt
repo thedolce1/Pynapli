@@ -290,7 +290,8 @@ class StoreScreenInteractionTest {
 
             waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
             onAllNodesWithTag(StoreTestTags.CONFIRMING_PURCHASE_MANAGE, useUnmergedTree = true).assertCountEquals(0)
-            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Choose"))
+            onAllNodesWithText("Choose", useUnmergedTree = true).onFirst().assertIsDisplayed()
             onAllNodesWithText("Choose", useUnmergedTree = true).onFirst().performClick()
             waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.subscriptionPurchasePending }
 
@@ -321,7 +322,8 @@ class StoreScreenInteractionTest {
 
             waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
             onAllNodesWithTag(StoreTestTags.ERROR_MANAGE_SUBSCRIPTIONS, useUnmergedTree = true).assertCountEquals(0)
-            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Choose"))
+            onAllNodesWithText("Choose", useUnmergedTree = true).onFirst().assertIsDisplayed()
             onAllNodesWithText("Choose", useUnmergedTree = true).onFirst().performClick()
             waitUntil(timeoutMillis = 5_000) { stateHolder.state.value.errorMessage != null }
 

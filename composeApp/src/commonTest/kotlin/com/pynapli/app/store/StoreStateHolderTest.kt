@@ -374,6 +374,32 @@ class StoreStateHolderTest {
         }
 
     @Test
+    fun signingOutDropsAConfirmingPurchaseHold() =
+        runTest {
+            val repository = FakeStoreRepository(firstEntitlementTier = SubscriptionTier.FREE, refreshedEntitlementTier = SubscriptionTier.FREE)
+            val gateway =
+                FakeStorePurchaseGateway().apply {
+                    purchaseResult = StorePurchaseResult(message = "Purchase is pending in Google Play.", refreshEntitlement = false)
+                    onDevice = null
+                }
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+            assertTrue(stateHolder.state.value.subscriptionPurchasePending)
+
+            stateHolder.clearForSignOut()
+            assertEquals(StoreUiState(isLoading = true), stateHolder.state.value)
+
+            // The next account's load (the store still can't say) starts with checkout open.
+            stateHolder.load()
+            assertFalse(stateHolder.state.value.subscriptionPurchasePending)
+            assertFalse(stateHolder.state.value.tierPurchaseBlocked)
+            stateHolder.purchase(socialTier())
+            assertEquals(2, gateway.purchaseCount)
+        }
+
+    @Test
     fun signingOutForgetsThePlanAndAnyHold() =
         runTest {
             val repository =

@@ -239,7 +239,7 @@ internal fun CurrentPlanRow(
                 onClick = onManageSubscription,
                 modifier = Modifier.handCursor().testTag(StoreTestTags.CONFIRMING_PURCHASE_MANAGE),
             ) {
-                Text(CHECK_PURCHASE_IN_PLAY_LABEL)
+                Text(MANAGE_IN_PLAY_LABEL)
             }
         }
     }
@@ -476,7 +476,6 @@ internal const val INCLUDED_PLAN_OWN_SUBSCRIPTION_LINE = "Your own subscription 
 internal const val PAYMENT_ISSUE_LINE = "There's a problem with your payment. Fix it in Google Play."
 internal const val OWN_SUBSCRIPTION_PENDING_LINE = "Your subscription isn't active yet, or is paused. Check it in Google Play."
 internal const val PURCHASE_CONFIRMING_LINE = "We're confirming your purchase. This can take a few minutes."
-internal const val CHECK_PURCHASE_IN_PLAY_LABEL = "Check it in Google Play"
 
 internal object StoreTestTags {
     const val LIST = "store-list"
