@@ -54,6 +54,13 @@ object PynapliColors {
 
     val Border = Color(0xFF2D2236)
     val BorderSoft = Color(0xFF231A2B) // hairline dividers / sticky-bar underlines
+
+    // Inactive track/fill for stock Material controls (slider inactive track, unchecked switch
+    // track, selected filter chip, nav indicator) via the secondaryContainer and
+    // surfaceContainerHighest roles. Lighter than the ladder on purpose: 1.67:1 on bg (the old
+    // baseline track was 1.6:1 on the old bg), TextPrimary 10.2:1 on it. Not a text surface for
+    // TextTertiary (3.1:1).
+    val ControlTrack = Color(0xFF44344F)
     val OverlayScrim = Color(0x99090511) // plum-black backdrop scrim (60%)
     val OverlayScrimSoft = Color(0x55000000) // mid stop for photo legibility gradients
     val PhotoGradientBottom = Color(0xCC000000)

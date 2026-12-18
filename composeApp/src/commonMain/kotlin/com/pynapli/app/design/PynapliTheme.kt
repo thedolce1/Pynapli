@@ -22,7 +22,9 @@ import androidx.compose.ui.unit.sp
 // The dark scheme fills EVERY Material role (UI-1, plum night). A role left at its default keeps
 // Material's baseline lavender/cool-grey, which leaked into stock dialogs (surfaceContainerHigh),
 // slider tracks and switch tracks (surfaceContainerHighest), filter chips and menus
-// (secondaryContainer, surfaceContainer). Container roles map onto the plum surface ladder; there is
+// (secondaryContainer, surfaceContainer). Container roles map onto the plum surface ladder, except
+// the two control-track roles (secondaryContainer, surfaceContainerHighest), which take the lighter
+// ControlTrack so slider tracks, switch tracks and selected chips stay visible on plum. There is
 // no secondary or tertiary brand hue, so those map to neutral plum fills with TextPrimary on top,
 // keeping honey gold for the one primary. `surfaceTint` is transparent so elevated Material surfaces
 // don't wash toward the accent.
@@ -35,7 +37,7 @@ private val PynapliDarkColors: ColorScheme =
         inversePrimary = PynapliColors.Accent,
         secondary = PynapliColors.TextSecondary,
         onSecondary = PynapliColors.TextInverse,
-        secondaryContainer = PynapliColors.SurfacePressed,
+        secondaryContainer = PynapliColors.ControlTrack,
         onSecondaryContainer = PynapliColors.TextPrimary,
         tertiary = PynapliColors.TextSecondary,
         onTertiary = PynapliColors.TextInverse,
@@ -60,7 +62,7 @@ private val PynapliDarkColors: ColorScheme =
         surfaceBright = PynapliColors.SurfacePressed,
         surfaceContainer = PynapliColors.SurfaceRaised,
         surfaceContainerHigh = PynapliColors.SurfaceRaised,
-        surfaceContainerHighest = PynapliColors.SurfacePressed,
+        surfaceContainerHighest = PynapliColors.ControlTrack,
         surfaceContainerLow = PynapliColors.Surface,
         surfaceContainerLowest = PynapliColors.Black,
         surfaceDim = PynapliColors.Black,

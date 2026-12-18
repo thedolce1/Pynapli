@@ -29,8 +29,8 @@ object PaletteClassifier {
     }
 
     /**
-     * Tokens an accent-coloured pixel must not be confused with. The accent tolerance is half the
-     * distance to the nearest of them, so no pixel can ever classify as both.
+     * Tokens an accent-coloured pixel must not be confused with. A pixel is accent only when Accent
+     * is its nearest token among Accent and these, so Warning (≈0.09 away) never counts as gold.
      */
     private val accentNeighbours: List<Color> =
         listOf(
@@ -46,9 +46,21 @@ object PaletteClassifier {
             PynapliColors.Offline,
         )
 
-    val accentTolerance: Float = accentNeighbours.minOf { distance(PynapliColors.Accent, it) } / 2f
+    /**
+     * Upper bound on the distance from Accent: half the gap to the nearest neighbour other than
+     * Warning (≈0.2, close to the old channel box). Warning is left out of the cap on purpose: half
+     * of its ≈0.09 gap would only admit near-fully-covered pixels and drop the anti-aliased edges
+     * of small gold icons; the nearest-token rule already keeps Warning pixels out.
+     */
+    val accentTolerance: Float =
+        accentNeighbours
+            .filter { it != PynapliColors.Warning }
+            .minOf { distance(PynapliColors.Accent, it) } / 2f
 
-    fun isAccent(color: Color): Boolean = distance(color, PynapliColors.Accent) < accentTolerance
+    fun isAccent(color: Color): Boolean {
+        val toAccent = distance(color, PynapliColors.Accent)
+        return toAccent < accentTolerance && accentNeighbours.all { toAccent < distance(color, it) }
+    }
 
     /** The dark base ladder, darkest first, plus the border tones that sit just above it. */
     private val baseLadder: List<Color> =
