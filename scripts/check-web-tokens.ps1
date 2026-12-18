@@ -152,12 +152,12 @@ foreach ($root in $scanRoots) {
     }
     $files = Get-ChildItem -Path $root -Recurse -File |
         Where-Object { $scanExtensions -contains $_.Extension.ToLowerInvariant() } |
-        Where-Object { (Resolve-Path -Relative $_.FullName) -notmatch '[\\/](vendor|node_modules|build|dist)[\\/]' }
+        Where-Object { (Resolve-Path -Relative -LiteralPath $_.FullName) -notmatch '[\\/](vendor|node_modules|build|dist)[\\/]' }
     foreach ($file in $files) {
         $scannedFiles++
-        $relative = Resolve-Path -Relative $file.FullName
+        $relative = Resolve-Path -Relative -LiteralPath $file.FullName
         $lineNumber = 0
-        foreach ($line in Get-Content $file.FullName) {
+        foreach ($line in Get-Content -LiteralPath $file.FullName) {
             $lineNumber++
             foreach ($pattern in $forbiddenPatterns) {
                 $hit = [regex]::Match($line, $pattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
