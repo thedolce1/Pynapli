@@ -192,18 +192,21 @@ class MessagingPerfIntegrationTest {
                 )
 
             // Two group chats with Jo in each: Alex and Sam's for the send, Alex and Kim's for the delete.
-            suspend fun groupWithJo(other: UUID): String {
+            suspend fun groupWithJo(
+                other: UUID,
+                name: String,
+            ): String {
                 val request = CreateDirectConversationRequestDto(targetUserId = other.toString(), origin = "grid")
                 val id = service.createDirectConversation(alex, request).conversation.conversationId
-                service.sendMessage(alex, id, SendMessageRequestDto(body = "Hi"))
+                service.sendMessage(alex, id, SendMessageRequestDto(body = "Hi $name"))
                 service.sendMessage(other, id, SendMessageRequestDto(body = "Hi Alex"))
                 service.inviteLinkedPartnerToConversation(alex, id)
                 service.acceptPartnerInvite(jo, id)
                 service.acceptPartnerInvite(other, id)
                 return id
             }
-            val conversationId = groupWithJo(sam)
-            val deleteConversationId = groupWithJo(kim)
+            val conversationId = groupWithJo(sam, "Sam")
+            val deleteConversationId = groupWithJo(kim, "Kim")
             val kept = service.sendMessage(alex, deleteConversationId, SendMessageRequestDto(body = "Before Jo goes")).messageId
 
             suspend fun recipients(action: suspend () -> Unit): Pair<Set<UUID>, Set<UUID>> {
