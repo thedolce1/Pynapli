@@ -106,7 +106,7 @@ Rules:
   a card vanish (that would reveal it). Deleted messages never count. Group chats (partner chat
   invites) do not count: the pair always has a direct conversation too when they talk one to one.
   SQL: one `NOT EXISTS` in `GridFilterSql` over `idx_direct_conversations_pair` (LEAST/GREATEST)
-  then `idx_messages_conversation_created`, so no new index (no migration). Per viewer, so it keeps
+  then `idx_messages_conversation_page` (V197; was V5's `idx_messages_conversation_created`), so no new index (no migration). Per viewer, so it keeps
   the request off the shared rank cache (`isGridRankCacheEligible`), and it is in the rank-cache key
   and the cursor scope (appended only when on, so older cursors keep their hash). Saved presets keep
   it (the payload is the request). Visiting soon applies it too. Free. Nothing about the

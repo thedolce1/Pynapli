@@ -96,15 +96,16 @@ internal fun Connection.markRead(
         statement.executeUpdate() > 0
     }
 
-internal fun Connection.loadUnreadCount(
+/** The viewer's unread count in each of [conversationIds] that has any (absent = 0). MC-8 (M18): one GROUP BY query. */
+internal fun Connection.loadUnreadCounts(
     userId: UUID,
-    conversationId: UUID,
+    conversationIds: Collection<UUID>,
     // "Hide from people you know": the viewer's token; messages from anyone hiding from them don't count.
     viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
-): Int =
+): Map<UUID, Int> =
     prepareStatement(
         """
-        SELECT COUNT(*) AS unread_count
+        SELECT m.conversation_id, COUNT(*) AS unread_count
         FROM messages m
         JOIN conversation_participants cp
           ON cp.conversation_id = m.conversation_id
@@ -114,21 +115,23 @@ internal fun Connection.loadUnreadCount(
          -- (viewerHistoryWindowSql's rule).
          AND cp.invitation_status = 'active'
          AND (cp.invited_at IS NULL OR m.created_at >= cp.joined_at)
-        WHERE m.conversation_id = ?
+        WHERE m.conversation_id = ANY(?)
           AND m.sender_user_id <> ?
           AND m.deleted_at IS NULL
           AND m.moderation_status = 'visible'
           AND m.created_at > cp.last_read_at
           AND ${ContactBlockSql.actNotHiddenFromViewer("m.sender_user_id", "m.created_at")}
+        GROUP BY m.conversation_id
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)
-        statement.setObject(2, conversationId)
+        statement.setArray(2, uuidArray(conversationIds))
         statement.setObject(3, userId)
         statement.setString(4, viewerContactToken)
         statement.executeQuery().use { rs ->
-            rs.next()
-            rs.getInt("unread_count")
+            buildMap {
+                while (rs.next()) put(rs.getObject("conversation_id", UUID::class.java), rs.getInt("unread_count"))
+            }
         }
     }
 

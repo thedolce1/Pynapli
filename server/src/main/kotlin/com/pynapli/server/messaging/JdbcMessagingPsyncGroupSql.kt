@@ -256,6 +256,85 @@ internal fun Connection.psyncGroupAlive(conversationId: UUID): Boolean =
         statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
     }
 
+/** MC-8 (M18): the psync group rows of [conversationIds] (those that are one), in one query. */
+internal fun Connection.findPsyncGroupTriosOf(conversationIds: Collection<UUID>): Map<UUID, PsyncGroupTrio> =
+    prepareStatement(
+        """
+        SELECT conversation_id, session_id, partner_low_user_id, partner_high_user_id, target_user_id
+        FROM psync_match_conversations
+        WHERE conversation_id = ANY(?)
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setArray(1, uuidArray(conversationIds))
+        statement.executeQuery().use { rs ->
+            buildMap {
+                while (rs.next()) {
+                    val conversationId = rs.getObject("conversation_id", UUID::class.java)
+                    put(
+                        conversationId,
+                        PsyncGroupTrio(
+                            // Null only if the session row was ever deleted; nothing reads it then.
+                            sessionId = rs.getObject("session_id", UUID::class.java) ?: conversationId,
+                            partnerLowUserId = rs.getObject("partner_low_user_id", UUID::class.java),
+                            partnerHighUserId = rs.getObject("partner_high_user_id", UUID::class.java),
+                            targetUserId = rs.getObject("target_user_id", UUID::class.java),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+/** MC-8 (M18): which of [conversationIds] pass [PSYNC_GROUP_ALIVE_CLAUSE], in one query. */
+internal fun Connection.psyncGroupsAlive(conversationIds: Collection<UUID>): Set<UUID> =
+    prepareStatement(
+        "SELECT c.id FROM conversations c WHERE c.id = ANY(?) AND $PSYNC_GROUP_ALIVE_CLAUSE",
+    ).use { statement ->
+        statement.setArray(1, uuidArray(conversationIds))
+        statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+    }
+
+/** MC-8 (M18): the active participants (not left, not merely invited) of each of [conversationIds], in one query. */
+private fun Connection.activeParticipantIdsOf(conversationIds: Collection<UUID>): Map<UUID, Set<UUID>> =
+    prepareStatement(
+        """
+        SELECT conversation_id, user_id FROM conversation_participants
+        WHERE conversation_id = ANY(?) AND left_at IS NULL AND invitation_status = 'active'
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setArray(1, uuidArray(conversationIds))
+        statement.executeQuery().use { rs ->
+            val byConversation = mutableMapOf<UUID, MutableSet<UUID>>()
+            while (rs.next()) {
+                byConversation
+                    .getOrPut(rs.getObject("conversation_id", UUID::class.java)) { mutableSetOf() }
+                    .add(rs.getObject("user_id", UUID::class.java))
+            }
+            byConversation
+        }
+    }
+
+/** MC-8 (M18): which of [others] [userId] has a match with, in one query. */
+private fun Connection.matchedAmong(
+    userId: UUID,
+    others: Collection<UUID>,
+): Set<UUID> =
+    prepareStatement(
+        """
+        SELECT o.other_id
+        FROM unnest(?::uuid[]) AS o(other_id)
+        WHERE EXISTS (
+            SELECT 1 FROM matches
+            WHERE user_a = LEAST(?::uuid, o.other_id) AND user_b = GREATEST(?::uuid, o.other_id)
+        )
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setArray(1, uuidArray(others))
+        statement.setObject(2, userId)
+        statement.setObject(3, userId)
+        statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
+    }
+
 /** The conversation's active participants (not left, not merely invited). */
 internal fun Connection.activeParticipantIds(conversationId: UUID): Set<UUID> =
     prepareStatement(
@@ -557,50 +636,49 @@ private const val PSYNC_GROUP_HIDDEN_SENDER_OF_MSG =
  * counterpart in it, has no `rail_cleared` acknowledgement for the group, and nothing the viewer can see has
  * been posted in it (a message from someone hiding from the viewer doesn't count). One item per person (the
  * target has two matches in it, one item). Hidden-from rule as for a direct match: never with a counterpart
- * hiding from the viewer, nor a match made while they hid.
+ * hiding from the viewer, nor a match made while they hid. MC-8 (M18): the groups of [conversationIds] that are
+ * such an item, in one query.
  */
-internal fun Connection.loadPsyncGroupNewMatch(
+internal fun Connection.loadPsyncGroupNewMatchIds(
     userId: UUID,
-    conversationId: UUID,
+    conversationIds: Collection<UUID>,
     viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
-): Boolean =
+): Set<UUID> =
     prepareStatement(
         """
         WITH v AS (SELECT ?::uuid AS viewer, ?::text AS token)
-        SELECT EXISTS (
-            SELECT 1
-            FROM conversations c
-            CROSS JOIN v
-            WHERE c.id = ?
-              AND $PSYNC_GROUP_FOR_VIEWER_CLAUSE
-              AND NOT EXISTS (
-                  SELECT 1 FROM psync_group_rail_acknowledgements ack
-                  WHERE ack.conversation_id = c.id
-                    AND ack.user_id = v.viewer
-                    AND ack.rail_cleared
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM messages msg
-                  WHERE msg.conversation_id = c.id
-                    AND (
-                        (msg.deleted_at IS NOT NULL AND msg.moderation_status = 'visible')
-                        OR (
-                            msg.deleted_at IS NULL
-                            AND (
-                                msg.moderation_status = 'visible'
-                                OR (msg.moderation_status = 'held' AND msg.sender_user_id = v.viewer)
-                            )
+        SELECT c.id
+        FROM conversations c
+        CROSS JOIN v
+        WHERE c.id = ANY(?)
+          AND $PSYNC_GROUP_FOR_VIEWER_CLAUSE
+          AND NOT EXISTS (
+              SELECT 1 FROM psync_group_rail_acknowledgements ack
+              WHERE ack.conversation_id = c.id
+                AND ack.user_id = v.viewer
+                AND ack.rail_cleared
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM messages msg
+              WHERE msg.conversation_id = c.id
+                AND (
+                    (msg.deleted_at IS NOT NULL AND msg.moderation_status = 'visible')
+                    OR (
+                        msg.deleted_at IS NULL
+                        AND (
+                            msg.moderation_status = 'visible'
+                            OR (msg.moderation_status = 'held' AND msg.sender_user_id = v.viewer)
                         )
                     )
-                    AND NOT $PSYNC_GROUP_HIDDEN_SENDER_OF_MSG
-              )
-        )
+                )
+                AND NOT $PSYNC_GROUP_HIDDEN_SENDER_OF_MSG
+          )
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)
         statement.setString(2, viewerContactToken)
-        statement.setObject(3, conversationId)
-        statement.executeQuery().use { rs -> rs.next() && rs.getBoolean(1) }
+        statement.setArray(3, uuidArray(conversationIds))
+        statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
     }
 
 /** What the conversation's Unmatch does for one viewer in a Psync couple group. */
@@ -621,32 +699,59 @@ internal fun Connection.psyncGroupUnmatchCounterparts(
     conversationId: UUID,
     trio: PsyncGroupTrio,
 ): List<UUID> {
-    val candidates =
-        when (userId) {
-            trio.targetUserId -> trio.partners
-            in trio.partners -> listOf(trio.targetUserId)
-            else -> return emptyList()
-        }
+    val candidates = psyncGroupUnmatchCandidates(userId, trio)
+    if (candidates.isEmpty()) return emptyList()
     val active = activeParticipantIds(conversationId)
+    return psyncGroupUnmatchCounterpartsFrom(userId, candidates, active) { other -> matchExists(userId, other) }
+}
+
+/** Who [userId] could be matched with in [trio]'s group: a partner's counterpart is the target, the target's the partners. */
+private fun psyncGroupUnmatchCandidates(
+    userId: UUID,
+    trio: PsyncGroupTrio,
+): List<UUID> =
+    when (userId) {
+        trio.targetUserId -> trio.partners
+        in trio.partners -> listOf(trio.targetUserId)
+        else -> emptyList()
+    }
+
+/** The rule of [psyncGroupUnmatchCounterparts] over loaded facts: the viewer and each counterpart active, still matched. */
+private inline fun psyncGroupUnmatchCounterpartsFrom(
+    userId: UUID,
+    candidates: List<UUID>,
+    active: Set<UUID>,
+    matched: (UUID) -> Boolean,
+): List<UUID> {
     if (userId !in active) return emptyList()
-    return candidates.filter { other -> other in active && matchExists(userId, other) }
+    return candidates.filter { other -> other in active && matched(other) }
 }
 
 /**
- * Who the conversation's Unmatch names for the viewer in a Psync couple group, and whether it ends both of
- * the target's matches ([psyncGroupUnmatchCounterparts]). With both partners still in it, the target's Unmatch
- * ends both (the client says so and names nobody); with one left, it names and ends that one only.
+ * Who the conversation's Unmatch names for the viewer in each Psync couple group of [trios] (by conversation id),
+ * and whether it ends both of the target's matches ([psyncGroupUnmatchCounterparts]). With both partners still in
+ * it, the target's Unmatch ends both (the client says so and names nobody); with one left, it names and ends that
+ * one only. MC-8 (M18): two queries for any number of groups.
  */
-internal fun Connection.loadPsyncGroupUnmatchTarget(
+internal fun Connection.loadPsyncGroupUnmatchTargets(
     userId: UUID,
-    conversationId: UUID,
-    trio: PsyncGroupTrio,
-): PsyncGroupUnmatchTarget {
-    val counterparts = psyncGroupUnmatchCounterparts(userId, conversationId, trio)
-    return PsyncGroupUnmatchTarget(
-        matchedUserId = counterparts.firstOrNull(),
-        endsBothMatches = userId == trio.targetUserId && counterparts.size > 1,
-    )
+    trios: Map<UUID, PsyncGroupTrio>,
+): Map<UUID, PsyncGroupUnmatchTarget> {
+    val candidates = trios.mapValues { (_, trio) -> psyncGroupUnmatchCandidates(userId, trio) }
+    val withCandidates = candidates.filterValues { it.isNotEmpty() }.keys
+    val active = if (withCandidates.isEmpty()) emptyMap() else activeParticipantIdsOf(withCandidates)
+    val reachable = withCandidates.filter { userId in active[it].orEmpty() }.flatMap { candidates.getValue(it) }.toSet()
+    val matched = if (reachable.isEmpty()) emptySet() else matchedAmong(userId, reachable)
+    return trios.mapValues { (conversationId, trio) ->
+        val counterparts =
+            psyncGroupUnmatchCounterpartsFrom(userId, candidates.getValue(conversationId), active[conversationId].orEmpty()) {
+                it in matched
+            }
+        PsyncGroupUnmatchTarget(
+            matchedUserId = counterparts.firstOrNull(),
+            endsBothMatches = userId == trio.targetUserId && counterparts.size > 1,
+        )
+    }
 }
 
 /**
@@ -701,7 +806,7 @@ internal fun Connection.acknowledgePsyncGroupInInbox(
  * it back). Someone the sender hides from ("Hide from people you know") never sees the message, so it must not
  * clear their item: contact-hide tokens are per viewer and can't be matched here, so while the sender has any
  * active hide rule only the sender's own item is cleared durably. The others' items then follow the
- * per-viewer check in [loadPsyncGroupNewMatch] (which leaves the hidden sender's messages out) and their own
+ * per-viewer check in [loadPsyncGroupNewMatchIds] (which leaves the hidden sender's messages out) and their own
  * read mark ([acknowledgePsyncGroupInInbox]).
  */
 internal fun Connection.consumePsyncGroupInInbox(

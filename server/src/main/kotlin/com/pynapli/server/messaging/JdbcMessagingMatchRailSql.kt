@@ -93,75 +93,80 @@ private const val VIEWER_VISIBLE_MESSAGE =
     """
 
 /**
- * The viewer's match counterpart in this direct conversation (who "Unmatch" ends the match with), or
- * null when the pair has no match or the viewer is not one of the pair.
+ * The viewer's match counterpart in each direct conversation of [conversationIds] (who "Unmatch" ends the match
+ * with); a conversation whose pair has no match, or where the viewer is not one of the pair, is absent. MC-8 (M18):
+ * one query for the whole list.
  */
-internal fun Connection.loadMatchedUserId(
+internal fun Connection.loadMatchedUserIds(
     userId: UUID,
-    conversationId: UUID,
-): UUID? =
+    conversationIds: Collection<UUID>,
+): Map<UUID, UUID> =
     prepareStatement(
         """
-        SELECT CASE WHEN dc.user_a_id = ?::uuid THEN dc.user_b_id ELSE dc.user_a_id END AS other_id
+        SELECT dc.conversation_id,
+               CASE WHEN dc.user_a_id = ?::uuid THEN dc.user_b_id ELSE dc.user_a_id END AS other_id
         FROM direct_conversations dc
         $DIRECT_PAIR_MATCH_JOIN
-        WHERE dc.conversation_id = ?
+        WHERE dc.conversation_id = ANY(?)
           AND ?::uuid IN (dc.user_a_id, dc.user_b_id)
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)
-        statement.setObject(2, conversationId)
+        statement.setArray(2, uuidArray(conversationIds))
         statement.setObject(3, userId)
-        statement.executeQuery().use { rs -> if (rs.next()) rs.getObject("other_id", UUID::class.java) else null }
+        statement.executeQuery().use { rs ->
+            buildMap {
+                while (rs.next()) put(rs.getObject("conversation_id", UUID::class.java), rs.getObject("other_id", UUID::class.java))
+            }
+        }
     }
 
-internal fun Connection.loadNewMatch(
+/**
+ * Which direct conversations of [conversationIds] are a new match on the viewer's rail. MC-8 (M18): one query for
+ * the whole list.
+ */
+internal fun Connection.loadNewMatchIds(
     userId: UUID,
-    conversationId: UUID,
+    conversationIds: Collection<UUID>,
     // "Hide from people you know": never a new match with someone hiding from the viewer, nor one made
     // while they were hiding (so a release can't surface it).
     viewerContactToken: String = com.pynapli.server.contactblocks.ContactBlockSql.NO_VIEWER_TOKEN,
-): Boolean =
+): Set<UUID> =
     prepareStatement(
         """
-        SELECT EXISTS (
-            SELECT 1
-            FROM direct_conversations dc
-            $DIRECT_PAIR_MATCH_JOIN
-            WHERE dc.conversation_id = ?
-              AND ?::uuid IN (dc.user_a_id, dc.user_b_id)
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM match_inbox_acknowledgements ack
-                  WHERE ack.match_id = mt.id
-                    AND ack.user_id = ?
-                    AND ack.rail_cleared
-              )
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM messages msg
-                  WHERE msg.conversation_id = dc.conversation_id
-                    AND msg.created_at >= mt.created_at
-                    AND $VIEWER_VISIBLE_MESSAGE
-              )
-              AND NOT EXISTS (
-                  SELECT 1 FROM contact_blocks cb_mt
-                  WHERE cb_mt.target_token = ?
-                    AND cb_mt.blocker_user_id IN (dc.user_a_id, dc.user_b_id)
-                    AND (cb_mt.released_at IS NULL OR mt.created_at < cb_mt.released_at)
-              )
-        )
+        SELECT dc.conversation_id
+        FROM direct_conversations dc
+        $DIRECT_PAIR_MATCH_JOIN
+        WHERE dc.conversation_id = ANY(?)
+          AND ?::uuid IN (dc.user_a_id, dc.user_b_id)
+          AND NOT EXISTS (
+              SELECT 1
+              FROM match_inbox_acknowledgements ack
+              WHERE ack.match_id = mt.id
+                AND ack.user_id = ?
+                AND ack.rail_cleared
+          )
+          AND NOT EXISTS (
+              SELECT 1
+              FROM messages msg
+              WHERE msg.conversation_id = dc.conversation_id
+                AND msg.created_at >= mt.created_at
+                AND $VIEWER_VISIBLE_MESSAGE
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM contact_blocks cb_mt
+              WHERE cb_mt.target_token = ?
+                AND cb_mt.blocker_user_id IN (dc.user_a_id, dc.user_b_id)
+                AND (cb_mt.released_at IS NULL OR mt.created_at < cb_mt.released_at)
+          )
         """.trimIndent(),
     ).use { statement ->
-        statement.setObject(1, conversationId)
+        statement.setArray(1, uuidArray(conversationIds))
         statement.setObject(2, userId)
         statement.setObject(3, userId)
         statement.setObject(4, userId)
         statement.setString(5, viewerContactToken) // hidden-from rule
-        statement.executeQuery().use { rs ->
-            rs.next()
-            rs.getBoolean(1)
-        }
+        statement.executeQuery().use { rs -> buildSet { while (rs.next()) add(rs.getObject(1, UUID::class.java)) } }
     }
 
 /**

@@ -26,6 +26,16 @@ interface MessagingRepository {
     ): ConversationDetailRecord?
 
     /**
+     * MC-8: the conversation's members only, under the same rules as [getConversationDetail] (null when that would
+     * be null): no last message, unread count, invites or match facts. For paths that read nothing but the members
+     * (typing, a send's fan-out, the reveal and view-once guards).
+     */
+    suspend fun getConversationParticipants(
+        userId: UUID,
+        conversationId: UUID,
+    ): ConversationRecord? = getConversationDetail(userId, conversationId, limit = 1)?.conversation
+
+    /**
      * Psync couple group (P-8): get-or-create the group of the together match [userA] and [userB] belong to
      * (JdbcMessagingPsyncGroupSql). The default (test fakes) knows of no together match.
      */
@@ -268,7 +278,7 @@ data class ConversationRecord(
     // The viewer's match counterpart in this direct conversation, if the pair has a match (S2-1).
     val matchedUserId: UUID? = null,
     // P-8: the viewer is the target of a Psync couple group with both partners still in it, so Unmatch here
-    // ends both matches (JdbcMessagingPsyncGroupSql.loadPsyncGroupUnmatchTarget).
+    // ends both matches (JdbcMessagingPsyncGroupSql.loadPsyncGroupUnmatchTargets).
     val unmatchEndsPsyncMatch: Boolean = false,
     // MC-4 (M1): the read mark moved the viewer's last_read_at. False on a repeat mark, which publishes nothing.
     val readMarkMoved: Boolean = true,

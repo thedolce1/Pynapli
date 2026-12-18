@@ -147,26 +147,35 @@ internal fun Connection.listConversationIds(
         }
     }
 
-/** The viewer's sort time ([VIEWER_SORT_AT_SQL]) of one conversation, or null when it doesn't exist. */
-internal fun Connection.loadViewerSortAt(
+/** MC-8 (M18): the viewer's sort time ([VIEWER_SORT_AT_SQL]) of each of [conversationIds] that exists, in one query. */
+internal fun Connection.loadViewerSortAts(
     userId: UUID,
-    conversationId: UUID,
+    conversationIds: Collection<UUID>,
     viewerContactToken: String,
-): Instant? =
+): Map<UUID, Instant> =
     prepareStatement(
         """
         WITH v AS (SELECT ?::uuid AS viewer, ?::text AS token)
-        SELECT $VIEWER_SORT_AT_SQL AS sort_at
+        SELECT c.id, $VIEWER_SORT_AT_SQL AS sort_at
         FROM conversations c
         CROSS JOIN v
-        WHERE c.id = ?
+        WHERE c.id = ANY(?)
         """.trimIndent(),
     ).use { statement ->
         statement.setObject(1, userId)
         statement.setString(2, viewerContactToken)
-        statement.setObject(3, conversationId)
-        statement.executeQuery().use { rs -> if (rs.next()) rs.getTimestamp("sort_at")?.toInstant() else null }
+        statement.setArray(3, uuidArray(conversationIds))
+        statement.executeQuery().use { rs ->
+            buildMap {
+                while (rs.next()) {
+                    rs.getTimestamp("sort_at")?.let { put(rs.getObject("id", UUID::class.java), it.toInstant()) }
+                }
+            }
+        }
     }
+
+/** MC-8: a `uuid[]` bind for `= ANY(?)` / `unnest(?)`. */
+internal fun Connection.uuidArray(ids: Collection<UUID>): java.sql.Array = createArrayOf("uuid", ids.toTypedArray())
 
 internal fun Connection.findDirectConversationId(
     userA: UUID,
@@ -241,21 +250,153 @@ internal fun Connection.loadConversation(
     // "Hide from people you know": the viewer's token, so the preview and the unread count leave out
     // messages from anyone hiding from the viewer (participants are stripped in MessagingDtoMapper).
     viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
-): ConversationRecord? {
-    val participants = mutableListOf<ConversationParticipantRecord>()
-    var kind: String? = null
-    var origin: String? = null
-    var updatedAt: Instant? = null
+): ConversationRecord? = loadConversations(userId, listOf(conversationId), viewerContactToken).singleOrNull()
 
+/**
+ * MC-8 (M18): every conversation of [conversationIds] the viewer can load, in that order (one that can't be
+ * loaded is left out). The inbox page, the thread header and the read mark all come through here, so they
+ * can't drift apart. Each fact is one query keyed on the whole id list (participants, invites, last message,
+ * unread count, sort time, match rail, matched person, Psync extras), so a page costs at most 12 queries
+ * however many rows it has, and a page without Psync groups or tokens fewer.
+ */
+internal fun Connection.loadConversations(
+    userId: UUID,
+    conversationIds: List<UUID>,
+    viewerContactToken: String = ContactBlockSql.NO_VIEWER_TOKEN,
+): List<ConversationRecord> {
+    val heads = loadLiveConversationHeads(userId, conversationIds)
+    if (heads.isEmpty()) return emptyList()
+    val ids = heads.keys
+    // Psync couple group (P-8): its trio drives the rail item and who Unmatch names.
+    val psyncIds = heads.values.filter { it.origin == PSYNC_CONVERSATION_ORIGIN }.map { it.conversationId }
+    val trios = if (psyncIds.isEmpty()) emptyMap() else findPsyncGroupTriosOf(psyncIds)
+    val psyncUnmatch = if (trios.isEmpty()) emptyMap() else loadPsyncGroupUnmatchTargets(userId, trios)
+    val directIds = ids.filterNot { it in trios }
+    val invites = loadOpenPartnerInvitesOf(ids)
+    val lastMessages = loadLastMessages(userId, ids, viewerContactToken)
+    val unread = loadUnreadCounts(userId, ids, viewerContactToken)
+    // The viewer's own sort time, so a hidden sender's message never moves the thread up (and the inbox
+    // cursor, built from this, pages in the same order the listing sorts). RT-1: an invited viewer's sort
+    // time stays at their invite, so others' sends never move it.
+    val sortIds =
+        heads.values
+            .filter { head -> viewerContactToken.isNotEmpty() || head.participants.any { it.userId == userId && it.status == "invited" } }
+            .map { it.conversationId }
+    val sortAts = if (sortIds.isEmpty()) emptyMap() else loadViewerSortAts(userId, sortIds, viewerContactToken)
+    val newMatches =
+        (if (directIds.isEmpty()) emptySet() else loadNewMatchIds(userId, directIds, viewerContactToken)) +
+            (if (trios.isEmpty()) emptySet() else loadPsyncGroupNewMatchIds(userId, trios.keys, viewerContactToken))
+    val matched = if (directIds.isEmpty()) emptyMap() else loadMatchedUserIds(userId, directIds)
+    return conversationIds.distinct().mapNotNull { conversationId ->
+        val head = heads[conversationId] ?: return@mapNotNull null
+        val unmatch = psyncUnmatch[conversationId]
+        // Open invites the viewer is party to: all of them for an active participant (inviter or
+        // approver), only their own for an invited person.
+        val viewerActive = head.viewerActive(userId)
+        val viewerInvites =
+            invites[conversationId].orEmpty().filter { invite ->
+                viewerActive || invite.invitedPartnerUserId == userId
+            }
+        ConversationRecord(
+            conversationId = conversationId,
+            kind = head.kind,
+            origin = head.origin,
+            participants = head.participantsVisibleTo(userId),
+            lastMessage = lastMessages[conversationId],
+            unreadCount = unread[conversationId] ?: 0,
+            updatedAt = sortAts[conversationId] ?: head.updatedAt,
+            partnerInvite = viewerInvites.primaryFor(userId),
+            partnerInvites = viewerInvites,
+            newMatch = conversationId in newMatches,
+            matchedUserId = unmatch?.matchedUserId ?: if (conversationId in trios) null else matched[conversationId],
+            unmatchEndsPsyncMatch = unmatch?.endsBothMatches == true,
+        )
+    }
+}
+
+/**
+ * MC-8: just the members of a conversation the viewer can load (the same seat, Psync-alive and invited-viewer
+ * rules as [loadConversation]), for paths that read nothing else: typing, the reveal and view-once guards, and a
+ * send's fan-out. No last message, unread count, invites or match facts (they read as empty).
+ */
+internal fun Connection.loadConversationParticipants(
+    userId: UUID,
+    conversationId: UUID,
+): ConversationRecord? {
+    val head = loadLiveConversationHeads(userId, listOf(conversationId))[conversationId] ?: return null
+    return ConversationRecord(
+        conversationId = conversationId,
+        kind = head.kind,
+        origin = head.origin,
+        participants = head.participantsVisibleTo(userId),
+        lastMessage = null,
+        updatedAt = head.updatedAt,
+    )
+}
+
+/** One conversation's own row and every member still in it (active or invited), from [CONVERSATION_QUERY]. */
+private class ConversationHead(
+    val conversationId: UUID,
+    val kind: String,
+    val origin: String,
+    val updatedAt: Instant,
+    val participants: List<ConversationParticipantRecord>,
+) {
+    fun viewerActive(userId: UUID): Boolean = participants.any { it.userId == userId && it.status == "active" }
+
+    // An invited (not yet active) person sees only who is already in the chat and their own invite:
+    // never the other open invitees nor who invited anyone else, which would reveal links others hide.
+    // Everyone is shown once they are active (an inviter reveals the link to the chat by inviting).
+    fun participantsVisibleTo(userId: UUID): List<ConversationParticipantRecord> =
+        if (viewerActive(userId)) {
+            participants
+        } else {
+            participants
+                .filter { it.userId == userId || it.status == "active" }
+                .map { if (it.userId == userId) it else it.copy(invitedByUserId = null) }
+        }
+}
+
+/**
+ * The heads of [conversationIds] the viewer holds a seat in (two queries at most): a Psync couple group is gone
+ * for everyone once the target, or both partners, are no longer in it ([PSYNC_GROUP_ALIVE_CLAUSE]).
+ */
+private fun Connection.loadLiveConversationHeads(
+    userId: UUID,
+    conversationIds: List<UUID>,
+): Map<UUID, ConversationHead> {
+    val ids = conversationIds.distinct()
+    if (ids.isEmpty()) return emptyMap()
+    val heads = loadConversationHeads(userId, ids)
+    val psyncIds = heads.values.filter { it.origin == PSYNC_CONVERSATION_ORIGIN }.map { it.conversationId }
+    if (psyncIds.isEmpty()) return heads
+    val alive = psyncGroupsAlive(psyncIds)
+    return heads.filterValues { it.origin != PSYNC_CONVERSATION_ORIGIN || it.conversationId in alive }
+}
+
+private fun Connection.loadConversationHeads(
+    userId: UUID,
+    conversationIds: List<UUID>,
+): Map<UUID, ConversationHead> {
+    class Building(
+        val kind: String,
+        val origin: String,
+        val updatedAt: Instant,
+    ) {
+        val participants = mutableListOf<ConversationParticipantRecord>()
+    }
+    val building = linkedMapOf<UUID, Building>()
     prepareStatement(CONVERSATION_QUERY).use { statement ->
         statement.setObject(1, userId)
-        statement.setObject(2, conversationId)
+        statement.setArray(2, uuidArray(conversationIds))
         statement.executeQuery().use { rs ->
             while (rs.next()) {
-                kind = rs.getString("kind")
-                origin = rs.getString("origin")
-                updatedAt = rs.getTimestamp("updated_at").toInstant()
-                participants.add(
+                val conversationId = rs.getObject("conversation_id", UUID::class.java)
+                val head =
+                    building.getOrPut(conversationId) {
+                        Building(rs.getString("kind"), rs.getString("origin"), rs.getTimestamp("updated_at").toInstant())
+                    }
+                head.participants.add(
                     ConversationParticipantRecord(
                         userId = rs.getObject("participant_user_id", UUID::class.java),
                         displayName = rs.getString("display_name"),
@@ -268,66 +409,9 @@ internal fun Connection.loadConversation(
             }
         }
     }
-
-    // Psync couple group (P-8): gone for everyone once the target, or both partners, are no longer in it.
-    val psyncTrio = if (origin == PSYNC_CONVERSATION_ORIGIN) findPsyncGroupTrioOf(conversationId) else null
-    if (origin == PSYNC_CONVERSATION_ORIGIN && !psyncGroupAlive(conversationId)) return null
-    // Who Unmatch names, and whether it ends both of the target's matches (active counterparts only).
-    val psyncUnmatch = psyncTrio?.let { loadPsyncGroupUnmatchTarget(userId, conversationId, it) }
-
-    // Open invites the viewer is party to: all of them for an active participant (inviter or
-    // approver), only their own for an invited person.
-    val viewerActive = participants.any { it.userId == userId && it.status == "active" }
-    val viewerInvites =
-        loadOpenPartnerInvites(conversationId, forUpdate = false).filter { invite ->
-            viewerActive || invite.invitedPartnerUserId == userId
-        }
-    // An invited (not yet active) person sees only who is already in the chat and their own invite:
-    // never the other open invitees nor who invited anyone else, which would reveal links others hide.
-    // Everyone is shown once they are active (an inviter reveals the link to the chat by inviting).
-    val visibleParticipants =
-        if (viewerActive) {
-            participants
-        } else {
-            participants
-                .filter { it.userId == userId || it.status == "active" }
-                .map { if (it.userId == userId) it else it.copy(invitedByUserId = null) }
-        }
-    return ConversationRecord(
-        conversationId = conversationId,
-        kind = kind ?: return null,
-        origin = origin ?: return null,
-        participants = visibleParticipants,
-        lastMessage = loadLastMessage(userId, conversationId, viewerContactToken),
-        unreadCount = loadUnreadCount(userId, conversationId, viewerContactToken),
-        // The viewer's own sort time, so a hidden sender's message never moves the thread up (and the
-        // inbox cursor, built from this, pages in the same order the listing sorts). RT-1: an invited
-        // viewer's sort time stays at their invite, so others' sends never move it.
-        updatedAt =
-            (
-                if (viewerContactToken.isNotEmpty() || participants.any { it.userId == userId && it.status == "invited" }) {
-                    loadViewerSortAt(
-                        userId,
-                        conversationId,
-                        viewerContactToken,
-                    )
-                } else {
-                    null
-                }
-            )
-                ?: updatedAt
-                ?: return null,
-        partnerInvite = viewerInvites.primaryFor(userId),
-        partnerInvites = viewerInvites,
-        newMatch =
-            if (psyncTrio != null) {
-                loadPsyncGroupNewMatch(userId, conversationId, viewerContactToken)
-            } else {
-                loadNewMatch(userId, conversationId, viewerContactToken)
-            },
-        matchedUserId = psyncUnmatch?.matchedUserId ?: if (psyncTrio == null) loadMatchedUserId(userId, conversationId) else null,
-        unmatchEndsPsyncMatch = psyncUnmatch?.endsBothMatches == true,
-    )
+    return building.mapValues { (conversationId, head) ->
+        ConversationHead(conversationId, head.kind, head.origin, head.updatedAt, head.participants)
+    }
 }
 
 /**
@@ -343,7 +427,8 @@ private fun List<PartnerChatInviteRecord>.primaryFor(userId: UUID): PartnerChatI
 
 private val CONVERSATION_QUERY =
     """
-    SELECT c.kind,
+    SELECT c.id AS conversation_id,
+           c.kind,
            c.origin,
            c.updated_at,
            cp.user_id AS participant_user_id,
@@ -392,6 +477,6 @@ private val CONVERSATION_QUERY =
         ORDER BY mai.sort_order ASC, mai.added_at DESC, m.id ASC
         LIMIT 1
     ) profile_photo ON true
-    WHERE c.id = ?
-    ORDER BY cp.joined_at ASC, cp.user_id ASC
+    WHERE c.id = ANY(?)
+    ORDER BY c.id, cp.joined_at ASC, cp.user_id ASC
     """.trimIndent()

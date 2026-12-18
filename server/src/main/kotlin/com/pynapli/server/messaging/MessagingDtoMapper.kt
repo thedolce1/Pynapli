@@ -48,11 +48,20 @@ internal class MessagingDtoMapper(
         record: ConversationRecord,
         viewerUserId: UUID,
         readReceiptCache: MutableMap<UUID, Boolean> = mutableMapOf(),
-    ): ConversationDto {
+    ): ConversationDto = toDtos(listOf(record), viewerUserId, readReceiptCache).single()
+
+    /** MC-8 (M18): an inbox page; the viewer's hide rules are read once for the whole page, not once per row. */
+    suspend fun toDtos(
+        records: List<ConversationRecord>,
+        viewerUserId: UUID,
+        readReceiptCache: MutableMap<UUID, Boolean> = mutableMapOf(),
+    ): List<ConversationDto> {
+        if (records.isEmpty()) return emptyList()
         val rules = contactBlockVisibility?.rulesFor(viewerUserId) ?: NO_RULES
-        val hidden = rules.hidden
-        val shown = record.withoutHiddenPeople(hidden)
-        return toVisibleDto(record = record, shown = shown, viewerUserId = viewerUserId, readReceiptCache = readReceiptCache, rules = rules)
+        return records.map { record ->
+            val shown = record.withoutHiddenPeople(rules.hidden)
+            toVisibleDto(record = record, shown = shown, viewerUserId = viewerUserId, readReceiptCache = readReceiptCache, rules = rules)
+        }
     }
 
     /**

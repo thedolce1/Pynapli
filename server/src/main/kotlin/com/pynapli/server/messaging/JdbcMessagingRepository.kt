@@ -72,6 +72,11 @@ class JdbcMessagingRepository(
                 viewerContactToken = tokenFor(userId),
             )?.withOwnViewOnceSpend(userId)
 
+    override suspend fun getConversationParticipants(
+        userId: UUID,
+        conversationId: UUID,
+    ): ConversationRecord? = dataSource.getMessagingConversationParticipants(userId, conversationId)
+
     override suspend fun markConversationRead(
         userId: UUID,
         conversationId: UUID,

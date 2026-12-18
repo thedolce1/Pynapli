@@ -160,6 +160,34 @@ internal fun Connection.loadOpenPartnerInvites(
     }
 }
 
+/** MC-8 (M18): [loadOpenPartnerInvites] (no lock) for each of [conversationIds], in one query; newest first per thread. */
+internal fun Connection.loadOpenPartnerInvitesOf(conversationIds: Collection<UUID>): Map<UUID, List<PartnerChatInviteRecord>> =
+    prepareStatement(
+        """
+        SELECT id,
+               thread_id,
+               inviter_user_id,
+               invited_partner_user_id,
+               third_party_status,
+               partner_status,
+               created_at
+        FROM partner_chat_invites
+        WHERE thread_id = ANY(?)
+          AND resolved_at IS NULL
+        ORDER BY thread_id, created_at DESC, id DESC
+        """.trimIndent(),
+    ).use { statement ->
+        statement.setArray(1, uuidArray(conversationIds))
+        statement.executeQuery().use { rs ->
+            val byThread = linkedMapOf<UUID, MutableList<PartnerChatInviteRecord>>()
+            while (rs.next()) {
+                val invite = rs.toPartnerChatInviteRecord()
+                byThread.getOrPut(invite.threadId) { mutableListOf() }.add(invite)
+            }
+            byThread
+        }
+    }
+
 /** What an accept or decline acts on ([resolvePartnerInviteAction]). */
 internal sealed interface PartnerInviteAction {
     data class Respond(
