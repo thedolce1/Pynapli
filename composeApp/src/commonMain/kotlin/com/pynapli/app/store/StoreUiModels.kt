@@ -1,6 +1,7 @@
 package com.pynapli.app.store
 
 import androidx.compose.runtime.Immutable
+import com.pynapli.shared.network.dto.EntitlementSource
 import com.pynapli.shared.network.dto.PremiumInventoryBalanceDto
 import com.pynapli.shared.network.dto.PremiumProductDto
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
@@ -28,6 +29,13 @@ data class StoreUiState(
     val includedAllowancePending: Boolean = false,
 ) {
     val currentTier: String get() = entitlement?.tier ?: SubscriptionTier.FREE
+
+    // SUB-0: any paid plan (own, a linked partner's, promo, admin). A new checkout then would start a
+    // second, parallel subscription, so tier purchases are refused; changing plan is the platform's job.
+    val hasPaidPlan: Boolean get() = currentTier != SubscriptionTier.FREE
+
+    // The viewer pays for this plan themselves, so the platform's subscription page can change it.
+    val hasOwnPaidSubscription: Boolean get() = hasPaidPlan && entitlement?.source == EntitlementSource.OWN_SUBSCRIPTION
 
     fun balanceFor(inventoryType: String): Int = balances.firstOrNull { it.inventoryType == inventoryType }?.quantity ?: 0
 }

@@ -188,6 +188,7 @@ private fun StoreScreenContent(
                             onPurchaseTier = onPurchaseTier,
                             purchasesAvailable = purchasesAvailable,
                             localizedPrices = state.localizedPrices,
+                            onChangePlan = onManageSubscription.takeIf { state.hasOwnPaidSubscription },
                         )
                     }
 

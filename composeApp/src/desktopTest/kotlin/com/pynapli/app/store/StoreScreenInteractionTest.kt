@@ -2,10 +2,16 @@ package com.pynapli.app.store
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +30,7 @@ import com.pynapli.shared.network.dto.SubscriptionTier
 import com.pynapli.shared.network.dto.SubscriptionTierDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class StoreScreenInteractionTest {
     @OptIn(ExperimentalTestApi::class)
@@ -91,10 +98,97 @@ class StoreScreenInteractionTest {
             waitForIdle()
             assertEquals(true, dismissed)
         }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aFreeMemberCanChooseAPaidPlan() =
+        runComposeUiTest {
+            val repository = RefreshingStoreRepository()
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = RecordingStorePurchaseGateway())
+
+            setStoreContent(stateHolder)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
+            onNodeWithText("Pynapli Social", useUnmergedTree = true).assertExists()
+            assertTrue(onAllNodesWithText("Choose", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+            onAllNodesWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).assertCountEquals(0)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aPaidMemberChangesPlanInThePlatformPageNeverAtCheckout() =
+        runComposeUiTest {
+            val repository = RefreshingStoreRepository(entitlement = paidEntitlement(EntitlementSource.OWN_SUBSCRIPTION))
+            val gateway = RecordingStorePurchaseGateway()
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+            val openedUris = mutableListOf<String>()
+
+            setStoreContent(stateHolder, openedUris)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Swipe matching"))
+            onAllNodesWithText("Included", useUnmergedTree = true).assertCountEquals(0)
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Weekly Pineapple Likes"))
+            onNodeWithText(YOUR_PLAN_LABEL, useUnmergedTree = true).assertExists()
+            onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
+            onNodeWithText("Pynapli Social", useUnmergedTree = true).assertExists()
+            onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
+
+            onNodeWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).performClick()
+            waitForIdle()
+            assertEquals(listOf(MANAGE_SUBSCRIPTIONS_URL), openedUris)
+            assertEquals(0, gateway.tierPurchaseCount)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aPartnerCoveredMemberSeesNoPurchaseAction() =
+        runComposeUiTest {
+            val repository = RefreshingStoreRepository(entitlement = paidEntitlement(EntitlementSource.LINKED_PARTNER_BENEFIT))
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = RecordingStorePurchaseGateway())
+
+            setStoreContent(stateHolder)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onNodeWithText(PARTNER_MANAGES_PLAN_LINE, useUnmergedTree = true).assertExists()
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Weekly Pineapple Likes"))
+            onNodeWithText(YOUR_PLAN_LABEL, useUnmergedTree = true).assertExists()
+            onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).assertCountEquals(0)
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
+            onNodeWithText("Pynapli Social", useUnmergedTree = true).assertExists()
+            onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).assertCountEquals(0)
+        }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.setStoreContent(
+    stateHolder: StoreStateHolder,
+    openedUris: MutableList<String> = mutableListOf(),
+) {
+    val recordingUriHandler =
+        object : UriHandler {
+            override fun openUri(uri: String) {
+                openedUris += uri
+            }
+        }
+    setContent {
+        PynapliTheme(themeMode = "dark") {
+            CompositionLocalProvider(LocalUriHandler provides recordingUriHandler) {
+                Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                    StoreScreen(stateHolder = stateHolder)
+                }
+            }
+        }
+    }
 }
 
 private class RefreshingStoreRepository(
     private val products: List<PremiumProductDto> = listOf(boostProduct()),
+    private val entitlement: SubscriptionEntitlementDto = entitlement(),
 ) : StoreRepository {
     var loadCount = 0
         private set
@@ -111,7 +205,7 @@ private class RefreshingStoreRepository(
                     } else {
                         emptyList()
                     },
-                entitlement = entitlement(),
+                entitlement = entitlement,
             ),
         )
     }
@@ -120,8 +214,13 @@ private class RefreshingStoreRepository(
 private class RecordingStorePurchaseGateway : StorePurchaseGateway {
     var productPurchaseCount = 0
         private set
+    var tierPurchaseCount = 0
+        private set
 
-    override suspend fun purchase(tier: SubscriptionTierDto): AppResult<StorePurchaseResult> = AppResult.Success(StorePurchaseResult(message = "${tier.displayName} active."))
+    override suspend fun purchase(tier: SubscriptionTierDto): AppResult<StorePurchaseResult> {
+        tierPurchaseCount += 1
+        return AppResult.Success(StorePurchaseResult(message = "${tier.displayName} active."))
+    }
 
     override suspend fun purchaseProduct(product: PremiumProductDto): AppResult<StorePurchaseResult> {
         productPurchaseCount += 1
@@ -188,4 +287,12 @@ private fun entitlement(): SubscriptionEntitlementDto =
         source = EntitlementSource.FREE,
         displayName = "Pynapli Free",
         linkedPartnerIncluded = false,
+    )
+
+private fun paidEntitlement(source: String): SubscriptionEntitlementDto =
+    SubscriptionEntitlementDto(
+        tier = SubscriptionTier.SELECT,
+        source = source,
+        displayName = "Pynapli Select",
+        linkedPartnerIncluded = true,
     )

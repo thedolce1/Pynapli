@@ -137,11 +137,46 @@ class StoreStateHolderTest {
             assertEquals("Subscription restored.", state.purchaseMessage)
             assertEquals(SubscriptionTier.SOCIAL, state.currentTier)
         }
+
+    @Test
+    fun aPaidMemberNeverStartsASecondSubscription() =
+        runTest {
+            val repository = FakeStoreRepository(firstEntitlementTier = SubscriptionTier.SOCIAL, refreshedEntitlementTier = SubscriptionTier.SOCIAL)
+            val gateway = FakeStorePurchaseGateway()
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+
+            assertEquals(0, gateway.purchaseCount)
+            assertNull(stateHolder.state.value.pendingPurchaseTier)
+            assertEquals(1, repository.loadCount)
+        }
+
+    @Test
+    fun aPartnerCoveredMemberNeverBuysTheirOwnPlan() =
+        runTest {
+            val repository =
+                FakeStoreRepository(
+                    firstEntitlementTier = SubscriptionTier.SELECT,
+                    refreshedEntitlementTier = SubscriptionTier.SELECT,
+                    paidSource = EntitlementSource.LINKED_PARTNER_BENEFIT,
+                )
+            val gateway = FakeStorePurchaseGateway()
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+
+            assertEquals(0, gateway.purchaseCount)
+            assertEquals(false, stateHolder.state.value.hasOwnPaidSubscription)
+        }
 }
 
 private class FakeStoreRepository(
     private val firstEntitlementTier: String,
     private val refreshedEntitlementTier: String,
+    private val paidSource: String = EntitlementSource.OWN_SUBSCRIPTION,
 ) : StoreRepository {
     var loadCount = 0
         private set
@@ -174,7 +209,7 @@ private class FakeStoreRepository(
                     } else {
                         listOf(PremiumInventoryBalanceDto(PremiumInventoryType.BOOST, quantity = 1))
                     },
-                entitlement = entitlement(tier),
+                entitlement = entitlement(tier, paidSource),
             ),
         )
     }
@@ -231,10 +266,13 @@ private fun boostProduct(): PremiumProductDto =
         features = listOf("Visibility lift"),
     )
 
-private fun entitlement(tier: String): SubscriptionEntitlementDto =
+private fun entitlement(
+    tier: String,
+    paidSource: String = EntitlementSource.OWN_SUBSCRIPTION,
+): SubscriptionEntitlementDto =
     SubscriptionEntitlementDto(
         tier = tier,
-        source = if (tier == SubscriptionTier.FREE) EntitlementSource.FREE else EntitlementSource.OWN_SUBSCRIPTION,
+        source = if (tier == SubscriptionTier.FREE) EntitlementSource.FREE else paidSource,
         displayName = if (tier == SubscriptionTier.FREE) "Pynapli Free" else "Pynapli Select",
         linkedPartnerIncluded = tier != SubscriptionTier.FREE,
     )

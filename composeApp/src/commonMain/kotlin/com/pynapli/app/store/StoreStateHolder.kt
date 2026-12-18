@@ -69,6 +69,9 @@ class StoreStateHolder(
 
     suspend fun purchase(tier: SubscriptionTierDto) {
         if (tier.tier == SubscriptionTier.FREE) return
+        // SUB-0: a member who already has a paid plan never starts a second subscription from any
+        // surface (that would charge twice); plan changes go through the platform's subscription page.
+        if (_state.value.hasPaidPlan) return
         if (_state.value.pendingPurchaseTier != null) return
         if (_state.value.pendingPurchaseProductId != null) return
         if (_state.value.isRestoringPurchases) return

@@ -12,6 +12,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,9 +41,14 @@ internal fun StoreTierRow(
     // Web is read-only (founder-locked): plans stay visible, buy buttons don't render;
     // StoreManageOnMobileRow explains where purchases live.
     purchasesAvailable: Boolean = true,
+    // SUB-0: a paid member changes plan in the platform's subscription page, never by starting a
+    // second checkout (that would be a parallel, double-charged subscription). Null when the plan
+    // isn't the viewer's own subscription (a partner's plan, promo, admin): no action then.
+    onChangePlan: (() -> Unit)? = null,
 ) {
     val isCurrent = tier.tier == currentTier
     val isFree = tier.tier == SubscriptionTier.FREE
+    val viewerHasPaidPlan = currentTier != SubscriptionTier.FREE
     // Hero (flagship) emphasis only matters as an upsell — drop it once the viewer is on the plan.
     val showHero = isHero && !isCurrent
     val purchaseInFlight = pendingPurchaseTier != null || pendingPurchaseProductId != null || isRestoringPurchases
@@ -105,27 +111,35 @@ internal fun StoreTierRow(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            if (isCurrent) {
-                OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.handCursor(enabled = false)) {
-                    Text("Current")
-                }
-            } else if (isFree) {
-                OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.handCursor(enabled = false)) {
-                    Text("Included")
-                }
-            } else if (purchasesAvailable) {
-                Button(
-                    onClick = { onPurchaseTier(tier) },
-                    enabled = !purchaseInFlight && tier.playStoreProductId != null,
-                    colors =
-                        ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                    modifier = Modifier.handCursor(enabled = !purchaseInFlight && tier.playStoreProductId != null),
-                ) {
-                    Text(if (isPurchasing) "Opening" else "Choose")
-                }
+            when {
+                isCurrent ->
+                    OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.handCursor(enabled = false)) {
+                        Text(YOUR_PLAN_LABEL)
+                    }
+
+                // Free for a paid member: downgrading is cancelling ("Manage or cancel subscription").
+                isFree || !purchasesAvailable -> Unit
+
+                viewerHasPaidPlan ->
+                    onChangePlan?.let { changePlan ->
+                        TextButton(onClick = changePlan, modifier = Modifier.handCursor()) {
+                            Text(CHANGE_PLAN_LABEL)
+                        }
+                    }
+
+                else ->
+                    Button(
+                        onClick = { onPurchaseTier(tier) },
+                        enabled = !purchaseInFlight && tier.playStoreProductId != null,
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        modifier = Modifier.handCursor(enabled = !purchaseInFlight && tier.playStoreProductId != null),
+                    ) {
+                        Text(if (isPurchasing) "Opening" else "Choose")
+                    }
             }
         }
 
@@ -277,6 +291,9 @@ internal fun String.boostEndsLabel(
         val dt = instant.toLocalDateTime(kotlinx.datetime.TimeZone.currentSystemDefault())
         "${dt.hour.toString().padStart(2, '0')}:${dt.minute.toString().padStart(2, '0')}"
     }.getOrNull()
+
+internal const val YOUR_PLAN_LABEL = "Your plan"
+internal const val CHANGE_PLAN_LABEL = "Change plan"
 
 private fun Int.monthlyPriceLabel(): String {
     if (this <= 0) return "${'$'}0/mo"

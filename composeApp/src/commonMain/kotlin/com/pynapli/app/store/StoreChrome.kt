@@ -218,6 +218,12 @@ internal fun CurrentPlanRow(
             TextButton(onClick = onManageSubscription, modifier = Modifier.handCursor()) {
                 Text("Manage or cancel subscription")
             }
+        } else if (entitlement?.source == EntitlementSource.LINKED_PARTNER_BENEFIT && entitlement.tier != SubscriptionTier.FREE) {
+            Text(
+                text = PARTNER_MANAGES_PLAN_LINE,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
     }
 }
@@ -375,6 +381,9 @@ private fun String.tierLabel(): String =
         SubscriptionTier.SELECT -> "Select"
         else -> this
     }
+
+// SUB-0: a partner-covered member can't change the plan here; the subscriber does.
+internal const val PARTNER_MANAGES_PLAN_LINE = "Your partner manages your plan."
 
 internal object StoreTestTags {
     const val LIST = "store-list"
