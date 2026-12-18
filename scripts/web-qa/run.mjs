@@ -507,10 +507,20 @@ async function authWalk() {
     const located = await browser.waitForRequest('POST', '/v1/location/current', { since });
     check('auth walk: the granted location reaches the server', located?.status === 200, `status=${located?.status}`);
 
-    // Profile: Add photo (wide), Display name, Done (wide, below the field). Skipped: blank name.
-    layout = await waitForLayout(browser, 'Profile step', l => l.fields.length === 1 && l.wide.some(w => w.top > l.fields[0].bottom));
+    // Profile: Add photo (wide), Display name, the gender chips, then Done (wide, below the chips). Name and
+    // photo stay blank (optional); a gender is required (S2-4c), so Done stays off, with no hand cursor, until
+    // one is picked. The center column crosses the chip rows, so the first pointer below the field is a chip.
+    layout = await waitForLayout(browser, 'Profile step', l => l.fields.length === 1 && l.pointers.some(p => p.top > l.fields[0].bottom));
     await authShot(browser, '06-profile');
-    await browser.click(layout.cx, layout.wide.find(w => w.top > layout.fields[0].bottom).y);
+    await browser.click(layout.cx, layout.pointers.find(p => p.top > layout.fields[0].bottom).y);
+    const chipsEnd = layout.pointers.filter(p => p.top > layout.fields[0].bottom).at(-1).bottom;
+    layout = await waitForLayout(browser, 'Profile step Done', l => l.wide.some(w => w.top > chipsEnd));
+    since = browser.requests.length;
+    await browser.click(layout.cx, layout.wide.find(w => w.top > chipsEnd).y);
+    const saved = await browser.waitForRequest('PATCH', '/v1/me/profile', { since });
+    let profileSent = {};
+    try { profileSent = JSON.parse((saved && (await browser.requestBody(saved))) ?? '{}'); } catch {}
+    check('auth walk: Done saves the picked gender', saved?.status === 200 && typeof profileSent.gender === 'string' && profileSent.gender.length > 0, `status=${saved?.status} gender=${profileSent.gender}`);
     const atGrid = await browser.waitForPath('/grid', 10000);
     check('auth walk: finishing sign-up lands on /grid', atGrid === '/grid', `pathname=${atGrid}`);
     await assertGridCards(browser, 'first', gridSince);
