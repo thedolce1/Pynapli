@@ -841,6 +841,52 @@ class ProfileHubStateHolderTest {
         }
 
     @Test
+    fun aStoredBioOverTheLimitNeverBlocksSavingOtherFields() =
+        runTest {
+            val legacyBio = "y".repeat(400)
+            val repository =
+                FakeProfileHubRepository(
+                    loadMeResult = AppResult.Success(testMe(bio = legacyBio)),
+                    updateProfileResult = { AppResult.Success(testMe(bio = legacyBio)) },
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+
+            assertFalse(stateHolder.state.value.bioNeedsShortening)
+            stateHolder.updateDisplayName("Maya B")
+            stateHolder.saveDraft()
+
+            assertNull(stateHolder.state.value.errorMessage)
+            assertEquals(listOf("Maya B" to legacyBio), repository.updateRequests.map { it.displayName to it.bio })
+        }
+
+    @Test
+    fun anEditedBioOverTheLimitBlocksSaveUntilItFits() =
+        runTest {
+            val legacyBio = "y".repeat(400)
+            val repository =
+                FakeProfileHubRepository(
+                    loadMeResult = AppResult.Success(testMe(bio = legacyBio)),
+                    updateProfileResult = { AppResult.Success(testMe()) },
+                )
+            val stateHolder = ProfileHubStateHolder(repository)
+            stateHolder.load()
+            stateHolder.openEditor()
+
+            stateHolder.updateBio(legacyBio.dropLast(10))
+            assertTrue(stateHolder.state.value.bioNeedsShortening)
+            stateHolder.saveDraft()
+            assertEquals(BIO_TOO_LONG_MESSAGE, stateHolder.state.value.errorMessage)
+            assertTrue(repository.updateRequests.isEmpty(), "nothing is sent while the edited bio is over")
+
+            stateHolder.updateBio("y".repeat(255))
+            assertFalse(stateHolder.state.value.bioNeedsShortening)
+            stateHolder.saveDraft()
+            assertEquals(listOf("y".repeat(255)), repository.updateRequests.map { it.bio })
+        }
+
+    @Test
     fun aLockedGenderIsReadOnly() =
         runTest {
             val repository =
@@ -1083,6 +1129,7 @@ private fun testDataExport(): AccountDataExportDto =
 private fun testMe(
     gender: String? = "woman",
     genderChangeAvailable: Boolean = true,
+    bio: String? = null,
 ): MeDto =
     MeDto(
         user = AuthUserDto(userId = "user-1", status = "active"),
@@ -1092,6 +1139,7 @@ private fun testMe(
                 displayName = "Maya",
                 birthdate = "1990-01-01",
                 displayAge = 36,
+                bio = bio,
                 gender = gender,
                 genderChangeAvailable = genderChangeAvailable,
                 orientation = "open",

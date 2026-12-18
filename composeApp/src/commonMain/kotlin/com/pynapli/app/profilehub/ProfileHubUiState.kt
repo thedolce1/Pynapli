@@ -78,6 +78,14 @@ data class ProfileHubUiState(
     val savedBirthdate: String
         get() = me?.profile?.birthdate.orEmpty()
 
+    /** The bio as loaded; a stored bio over the limit is kept until the member edits it. */
+    val savedBio: String
+        get() = me?.profile?.bio.orEmpty()
+
+    /** The draft bio was edited and is over the limit: the field shows it and Save is refused until it fits. */
+    val bioNeedsShortening: Boolean
+        get() = bioNeedsShortening(draft.bio, savedBio)
+
     /** The saved gender (one of the five), or "" while none is set (setting it is free). */
     val savedGender: String
         get() =

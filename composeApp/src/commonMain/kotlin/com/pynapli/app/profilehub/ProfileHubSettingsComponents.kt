@@ -31,12 +31,15 @@ internal fun ProfileTextField(
     supportingText: String? = null,
     singleLine: Boolean = true,
     minLines: Int = 1,
+    // Material colours the outline, label and supporting text with the theme's error colour.
+    isError: Boolean = false,
 ) {
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
         supportingText = supportingText?.let { { Text(it) } },
+        isError = isError,
         singleLine = singleLine,
         minLines = minLines,
         modifier =

@@ -90,6 +90,9 @@ internal fun UpdateProfileRequestDto.toProfileUpdate(
     // The name already stored. Re-sent unchanged (editors send every field), it skips the character and
     // reserved-name checks, which run when a name is set: a rule added later never blocks an unrelated save.
     storedDisplayName: String? = null,
+    // The bio already stored. Re-sent unchanged, it skips the length check: a bio saved before the limit was
+    // lowered (500 -> 255) stays as it is and never blocks saving other fields. An edited bio must fit.
+    storedBio: String? = null,
 ): ProfileUpdate {
     // SEC-5 review #11: LRM/RLM/ALM are removed, not refused, before anything else, and the name is stored without them.
     val trimmedName = displayName?.let(::stripDisplayNameDirectionMarks)?.trim()?.takeIf { it.isNotEmpty() }
@@ -135,7 +138,8 @@ internal fun UpdateProfileRequestDto.toProfileUpdate(
 
     val bioProvided = bio != null
     val cleanBio = bio?.trim()?.takeIf { it.isNotEmpty() }
-    if (cleanBio != null && cleanBio.length > ProfileTaxonomies.BIO_MAX_LENGTH) {
+    val bioChanged = cleanBio != storedBio?.trim()?.takeIf { it.isNotEmpty() }
+    if (cleanBio != null && bioChanged && cleanBio.length > ProfileTaxonomies.BIO_MAX_LENGTH) {
         throw ProfileException("INVALID_BIO")
     }
 

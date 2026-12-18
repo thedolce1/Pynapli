@@ -1,6 +1,7 @@
 package com.pynapli.server.plugins
 
 import com.pynapli.shared.auth.PasswordRules
+import com.pynapli.shared.profile.ProfileTaxonomies
 
 internal fun userSafeMessage(code: String): String =
     when (code) {
@@ -96,7 +97,7 @@ internal fun userSafeMessage(code: String): String =
         "BIRTHDATE_LOCKED" -> "Your birthdate was confirmed when you verified your age, so it can't be changed in the app. Contact support if it's wrong."
         "BIRTHDATE_CHANGE_COOLDOWN" -> "You changed your birthdate recently. You can change it again 30 days after that change."
         "INVALID_ORIENTATION" -> "Choose an orientation option; self-describe needs a short label."
-        "INVALID_BIO" -> "Bio can be up to 500 characters."
+        "INVALID_BIO" -> "Bio can be up to ${ProfileTaxonomies.BIO_MAX_LENGTH} characters."
         "INVALID_NEIGHBORHOOD" -> "Neighborhood can be up to 50 characters."
         "BIO_REJECTED" -> "Bios can't include links, contact details, other apps, or payment requests. Edit it and try again."
         "INVALID_PROFILE_TAG" -> "One or more selected tags are not recognized."

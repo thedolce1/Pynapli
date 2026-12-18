@@ -666,7 +666,7 @@ class ProfileServiceTest {
 
             val error =
                 assertFailsWith<ProfileException> {
-                    service.updateProfile(userId, UpdateProfileRequestDto(bio = "x".repeat(501)))
+                    service.updateProfile(userId, UpdateProfileRequestDto(bio = "x".repeat(ProfileTaxonomies.BIO_MAX_LENGTH + 1)))
                 }
 
             assertEquals("INVALID_BIO", error.code)
