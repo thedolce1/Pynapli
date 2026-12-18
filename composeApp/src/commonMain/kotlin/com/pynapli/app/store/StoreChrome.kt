@@ -39,6 +39,8 @@ import com.pynapli.app.design.icons.filled.Refresh
 import com.pynapli.app.design.icons.filled.ShoppingBag
 import com.pynapli.app.design.icons.filled.Smartphone
 import com.pynapli.shared.network.dto.EntitlementSource
+import com.pynapli.shared.network.dto.OwnSubscriptionDto
+import com.pynapli.shared.network.dto.OwnSubscriptionState
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
 import com.pynapli.shared.network.dto.SubscriptionTier
 
@@ -157,16 +159,29 @@ internal fun CurrentPlanRow(
     entitlement: SubscriptionEntitlementDto?,
     onManageSubscription: () -> Unit = {},
     partnerLink: StorePartnerLink = StorePartnerLink.Unknown,
+    // SUB-0: the viewer's own store subscription that hasn't ended (server), and a checkout not yet
+    // confirmed by a load.
+    ownSubscription: OwnSubscriptionDto? = null,
+    subscriptionPurchasePending: Boolean = false,
 ) {
-    val ownPaid = entitlement?.source == EntitlementSource.OWN_SUBSCRIPTION && entitlement.tier != SubscriptionTier.FREE
+    val paid = entitlement != null && entitlement.tier != SubscriptionTier.FREE
+    val ownPaid = paid && entitlement?.source == EntitlementSource.OWN_SUBSCRIPTION
+    val hasOwn = ownPaid || ownSubscription != null
+    val includedGrant = paid && (entitlement?.source == EntitlementSource.PROMO || entitlement?.source == EntitlementSource.ADMIN)
     val renewal =
-        entitlement?.endsAt?.storeDateLabel()?.let { date ->
+        entitlement?.endsAt?.storeDateLabel()?.takeIf { !includedGrant }?.let { date ->
             when (entitlement.source) {
                 EntitlementSource.LINKED_PARTNER_BENEFIT -> "Through your partner's plan · renews $date"
                 EntitlementSource.OWN_SUBSCRIPTION -> "Renews $date unless cancelled"
                 else -> "Ends $date"
             }
         }
+    val notes =
+        currentPlanNotes(
+            entitlement = entitlement,
+            ownSubscription = ownSubscription,
+            subscriptionPurchasePending = subscriptionPurchasePending,
+        )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier =
@@ -214,19 +229,53 @@ internal fun CurrentPlanRow(
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        if (ownPaid) {
-            TextButton(onClick = onManageSubscription, modifier = Modifier.handCursor()) {
-                Text("Manage or cancel subscription")
-            }
-        } else if (entitlement?.source == EntitlementSource.LINKED_PARTNER_BENEFIT && entitlement.tier != SubscriptionTier.FREE) {
+        notes.forEach { line ->
             Text(
-                text = PARTNER_MANAGES_PLAN_LINE,
+                text = line,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+        if (hasOwn) {
+            TextButton(onClick = onManageSubscription, modifier = Modifier.handCursor()) {
+                Text("Manage or cancel subscription")
+            }
+        }
     }
 }
+
+/**
+ * SUB-0: the short lines under the current-plan card: a payment problem or a paused/pending plan,
+ * who manages a partner-covered plan (and that an own subscription is now redundant), where a
+ * promo/admin plan comes from, and a checkout still being confirmed.
+ */
+internal fun currentPlanNotes(
+    entitlement: SubscriptionEntitlementDto?,
+    ownSubscription: OwnSubscriptionDto?,
+    subscriptionPurchasePending: Boolean,
+): List<String> {
+    val paid = entitlement != null && entitlement.tier != SubscriptionTier.FREE
+    val source = entitlement?.source
+    val ownPaid = paid && source == EntitlementSource.OWN_SUBSCRIPTION
+    return buildList {
+        when (ownSubscription?.state) {
+            OwnSubscriptionState.PAYMENT_ISSUE -> add(PAYMENT_ISSUE_LINE)
+            OwnSubscriptionState.PENDING -> if (!ownPaid) add(OWN_SUBSCRIPTION_PENDING_LINE)
+        }
+        when {
+            paid && source == EntitlementSource.LINKED_PARTNER_BENEFIT ->
+                add(if (ownSubscription != null) PARTNER_COVERS_OWN_SUBSCRIPTION_LINE else PARTNER_MANAGES_PLAN_LINE)
+            paid && (source == EntitlementSource.PROMO || source == EntitlementSource.ADMIN) -> {
+                add(includedPlanLine(entitlement?.endsAt?.storeDateLabel()))
+                if (ownSubscription != null) add(INCLUDED_PLAN_OWN_SUBSCRIPTION_LINE)
+            }
+            !paid && ownSubscription == null && subscriptionPurchasePending -> add(PURCHASE_CONFIRMING_LINE)
+        }
+    }
+}
+
+internal fun includedPlanLine(endDate: String?): String =
+    if (endDate == null) "Your plan is included with your account." else "Your plan is included with your account until $endDate."
 
 @Composable
 internal fun StoreSectionTitle(
@@ -384,6 +433,13 @@ private fun String.tierLabel(): String =
 
 // SUB-0: a partner-covered member can't change the plan here; the subscriber does.
 internal const val PARTNER_MANAGES_PLAN_LINE = "Your partner manages your plan."
+
+// SUB-0: covered by a partner while paying for their own subscription too: say it, and how to stop.
+internal const val PARTNER_COVERS_OWN_SUBSCRIPTION_LINE = "Your partner's plan already covers you. You can cancel your own in Google Play."
+internal const val INCLUDED_PLAN_OWN_SUBSCRIPTION_LINE = "Your own subscription is separate. You can cancel it in Google Play."
+internal const val PAYMENT_ISSUE_LINE = "There's a problem with your payment. Fix it in Google Play."
+internal const val OWN_SUBSCRIPTION_PENDING_LINE = "Your subscription isn't active right now. Check it in Google Play."
+internal const val PURCHASE_CONFIRMING_LINE = "We're confirming your purchase. This can take a few minutes."
 
 internal object StoreTestTags {
     const val LIST = "store-list"

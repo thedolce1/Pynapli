@@ -21,6 +21,8 @@ import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliTheme
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.EntitlementSource
+import com.pynapli.shared.network.dto.OwnSubscriptionDto
+import com.pynapli.shared.network.dto.OwnSubscriptionState
 import com.pynapli.shared.network.dto.PremiumInventoryBalanceDto
 import com.pynapli.shared.network.dto.PremiumInventoryType
 import com.pynapli.shared.network.dto.PremiumProductDto
@@ -112,12 +114,12 @@ class StoreScreenInteractionTest {
             onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
             onNodeWithText("Pynapli Social", useUnmergedTree = true).assertExists()
             assertTrue(onAllNodesWithText("Choose", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
-            onAllNodesWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).assertCountEquals(0)
         }
 
     @OptIn(ExperimentalTestApi::class)
     @Test
-    fun aPaidMemberChangesPlanInThePlatformPageNeverAtCheckout() =
+    fun aPaidMemberManagesThePlanInThePlatformPageNeverAtCheckout() =
         runComposeUiTest {
             val repository = RefreshingStoreRepository(entitlement = paidEntitlement(EntitlementSource.OWN_SUBSCRIPTION))
             val gateway = RecordingStorePurchaseGateway()
@@ -136,12 +138,115 @@ class StoreScreenInteractionTest {
             onNodeWithText("Pynapli Social", useUnmergedTree = true).assertExists()
             onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
 
-            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText(CHANGE_PLAN_LABEL))
-            onNodeWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).assertIsDisplayed()
-            onNodeWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).performClick()
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText(MANAGE_IN_PLAY_LABEL))
+            onNodeWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).assertIsDisplayed()
+            onNodeWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).performClick()
             waitForIdle()
             assertEquals(listOf(MANAGE_SUBSCRIPTIONS_URL), openedUris)
             assertEquals(0, gateway.tierPurchaseCount)
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText(SWITCH_PLANS_LINE))
+            onNodeWithText(SWITCH_PLANS_LINE, useUnmergedTree = true).assertExists()
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aSocialSubscriberSeesSelectRecommendedWithAManageAction() =
+        runComposeUiTest {
+            val repository = RefreshingStoreRepository(entitlement = paidEntitlement(EntitlementSource.OWN_SUBSCRIPTION, SubscriptionTier.SOCIAL))
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = RecordingStorePurchaseGateway())
+
+            setStoreContent(stateHolder)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Weekly Pineapple Likes"))
+            onNodeWithText(RECOMMENDED_LABEL, useUnmergedTree = true).assertExists()
+            onNodeWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).assertExists()
+            onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aSocialPartnerCoveredMemberSeesNoRecommendedBadge() =
+        runComposeUiTest {
+            val repository = RefreshingStoreRepository(entitlement = paidEntitlement(EntitlementSource.LINKED_PARTNER_BENEFIT, SubscriptionTier.SOCIAL))
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = RecordingStorePurchaseGateway())
+
+            setStoreContent(stateHolder)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Weekly Pineapple Likes"))
+            onNodeWithText("Pynapli Select", useUnmergedTree = true).assertExists()
+            onAllNodesWithText(RECOMMENDED_LABEL, useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aPromoMemberIsPromisedNothingToTap() =
+        runComposeUiTest {
+            val repository = RefreshingStoreRepository(entitlement = paidEntitlement(EntitlementSource.PROMO, SubscriptionTier.SOCIAL))
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = RecordingStorePurchaseGateway())
+
+            setStoreContent(stateHolder)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onNodeWithText("Your plan is included with your account.", useUnmergedTree = true).assertExists()
+            onNodeWithText(INCLUDED_PLAN_HEADLINE, useUnmergedTree = true).assertExists()
+            onAllNodesWithText("Choose Social or Select", substring = true, useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText("Manage or cancel subscription", useUnmergedTree = true).assertCountEquals(0)
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Weekly Pineapple Likes"))
+            onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText(RECOMMENDED_LABEL, useUnmergedTree = true).assertCountEquals(0)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aHeldSubscriptionShowsThePaymentProblemAndNoCheckout() =
+        runComposeUiTest {
+            val repository =
+                RefreshingStoreRepository(
+                    ownSubscription = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.PAYMENT_ISSUE),
+                )
+            val gateway = RecordingStorePurchaseGateway()
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+            val openedUris = mutableListOf<String>()
+
+            setStoreContent(stateHolder, openedUris)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onNodeWithText(PAYMENT_ISSUE_LINE, useUnmergedTree = true).assertExists()
+            onNodeWithText("Manage or cancel subscription", useUnmergedTree = true).performClick()
+            waitForIdle()
+            assertEquals(listOf(MANAGE_SUBSCRIPTIONS_URL), openedUris)
+            onAllNodesWithText("Choose Social or Select", substring = true, useUnmergedTree = true).assertCountEquals(0)
+            onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Weekly Pineapple Likes"))
+            onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
+            assertTrue(onAllNodesWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+            assertEquals(0, gateway.tierPurchaseCount)
+        }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aPartnerCoveredMemberWhoAlsoPaysIsToldTheyCanCancel() =
+        runComposeUiTest {
+            val repository =
+                RefreshingStoreRepository(
+                    entitlement = paidEntitlement(EntitlementSource.LINKED_PARTNER_BENEFIT),
+                    ownSubscription = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.ACTIVE),
+                )
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = RecordingStorePurchaseGateway())
+            val openedUris = mutableListOf<String>()
+
+            setStoreContent(stateHolder, openedUris)
+
+            waitUntil(timeoutMillis = 5_000) { repository.loadCount == 1 }
+            onNodeWithText(PARTNER_COVERS_OWN_SUBSCRIPTION_LINE, useUnmergedTree = true).assertExists()
+            onAllNodesWithText(PARTNER_MANAGES_PLAN_LINE, useUnmergedTree = true).assertCountEquals(0)
+            onNodeWithText("Manage or cancel subscription", useUnmergedTree = true).performClick()
+            waitForIdle()
+            assertEquals(listOf(MANAGE_SUBSCRIPTIONS_URL), openedUris)
         }
 
     @OptIn(ExperimentalTestApi::class)
@@ -158,11 +263,11 @@ class StoreScreenInteractionTest {
             onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Weekly Pineapple Likes"))
             onNodeWithText(YOUR_PLAN_LABEL, useUnmergedTree = true).assertExists()
             onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
-            onAllNodesWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).assertCountEquals(0)
             onNodeWithTag(StoreTestTags.LIST).performScrollToNode(hasText("Saved filters"))
             onNodeWithText("Pynapli Social", useUnmergedTree = true).assertExists()
             onAllNodesWithText("Choose", useUnmergedTree = true).assertCountEquals(0)
-            onAllNodesWithText(CHANGE_PLAN_LABEL, useUnmergedTree = true).assertCountEquals(0)
+            onAllNodesWithText(MANAGE_IN_PLAY_LABEL, useUnmergedTree = true).assertCountEquals(0)
         }
 }
 
@@ -191,6 +296,7 @@ private fun ComposeUiTest.setStoreContent(
 private class RefreshingStoreRepository(
     private val products: List<PremiumProductDto> = listOf(boostProduct()),
     private val entitlement: SubscriptionEntitlementDto = entitlement(),
+    private val ownSubscription: OwnSubscriptionDto? = null,
 ) : StoreRepository {
     var loadCount = 0
         private set
@@ -208,6 +314,7 @@ private class RefreshingStoreRepository(
                         emptyList()
                     },
                 entitlement = entitlement,
+                ownSubscription = ownSubscription,
             ),
         )
     }
@@ -291,10 +398,13 @@ private fun entitlement(): SubscriptionEntitlementDto =
         linkedPartnerIncluded = false,
     )
 
-private fun paidEntitlement(source: String): SubscriptionEntitlementDto =
+private fun paidEntitlement(
+    source: String,
+    tier: String = SubscriptionTier.SELECT,
+): SubscriptionEntitlementDto =
     SubscriptionEntitlementDto(
-        tier = SubscriptionTier.SELECT,
+        tier = tier,
         source = source,
-        displayName = "Pynapli Select",
+        displayName = if (tier == SubscriptionTier.SOCIAL) "Pynapli Social" else "Pynapli Select",
         linkedPartnerIncluded = true,
     )

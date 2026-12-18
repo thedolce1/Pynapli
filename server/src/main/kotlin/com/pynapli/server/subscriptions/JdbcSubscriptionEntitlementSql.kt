@@ -3,6 +3,7 @@ package com.pynapli.server.subscriptions
 import java.sql.Connection
 import java.sql.Timestamp
 import java.sql.Types
+import java.time.Duration
 import java.time.Instant
 import java.util.UUID
 
@@ -35,6 +36,25 @@ internal fun Connection.loadBestActiveOwnSubscription(
         statement.setTimestamp(3, Timestamp.from(now))
         statement.executeQuery().use { rs ->
             if (rs.next()) rs.toSubscriptionRecord() else null
+        }
+    }
+
+internal fun Connection.loadOwnUnendedStoreSubscription(
+    userId: UUID,
+    now: Instant,
+): OwnStoreSubscriptionRecord? =
+    prepareStatement(OWN_UNENDED_STORE_SUBSCRIPTION_QUERY).use { statement ->
+        statement.setObject(1, userId)
+        statement.setTimestamp(2, Timestamp.from(now))
+        statement.setTimestamp(3, Timestamp.from(now))
+        statement.setTimestamp(4, Timestamp.from(now.minus(OWN_PENDING_SUBSCRIPTION_STALE_AFTER)))
+        statement.executeQuery().use { rs ->
+            if (!rs.next()) return null
+            OwnStoreSubscriptionRecord(
+                tier = rs.getString("tier"),
+                status = rs.getString("status"),
+                externalStatus = rs.getString("external_status"),
+            )
         }
     }
 
@@ -239,6 +259,54 @@ private val ACTIVE_OWN_SUBSCRIPTION_QUERY =
       AND s.current_period_start <= ?
       AND s.current_period_end > ?
     ORDER BY
+        CASE s.tier
+            WHEN 'select' THEN 2
+            WHEN 'social' THEN 1
+            ELSE 0
+        END DESC,
+        s.current_period_end DESC,
+        s.id ASC
+    LIMIT 1
+    """.trimIndent()
+
+// SUB-0: a pending row nobody has touched for this long (no store update, no re-verification) no
+// longer blocks a new purchase. Longer than Play's longest pause (3 months) and account hold.
+private val OWN_PENDING_SUBSCRIPTION_STALE_AFTER: Duration = Duration.ofDays(100)
+
+// SUB-0: the caller's own store subscription that hasn't ended. Active and grace rows count inside
+// their period (as the entitlement does); a pending row (pending payment, on hold, paused, not yet
+// verified) counts whatever its dates say, since Google puts a held plan's expiry in the past. A
+// cancelled pending purchase is terminal. Active first, then grace, then pending; highest tier first.
+private val OWN_UNENDED_STORE_SUBSCRIPTION_QUERY =
+    """
+    SELECT s.tier,
+           s.status,
+           s.external_status
+    FROM subscriptions s
+    JOIN users u
+      ON u.id = s.user_id
+     AND u.status = 'active'
+     AND u.deleted_at IS NULL
+    WHERE s.user_id = ?
+      AND s.platform IN ('play_store', 'app_store')
+      AND (
+          (
+              s.status IN $ACTIVE_STATUSES
+              AND s.current_period_start <= ?
+              AND s.current_period_end > ?
+          )
+          OR (
+              s.status = 'pending'
+              AND s.updated_at > ?
+              AND COALESCE(s.external_status, '') <> 'SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED'
+          )
+      )
+    ORDER BY
+        CASE s.status
+            WHEN 'active' THEN 0
+            WHEN 'grace' THEN 1
+            ELSE 2
+        END ASC,
         CASE s.tier
             WHEN 'select' THEN 2
             WHEN 'social' THEN 1

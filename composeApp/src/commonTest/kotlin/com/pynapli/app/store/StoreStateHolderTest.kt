@@ -1,7 +1,10 @@
 package com.pynapli.app.store
 
+import com.pynapli.shared.core.result.AppError
 import com.pynapli.shared.core.result.AppResult
 import com.pynapli.shared.network.dto.EntitlementSource
+import com.pynapli.shared.network.dto.OwnSubscriptionDto
+import com.pynapli.shared.network.dto.OwnSubscriptionState
 import com.pynapli.shared.network.dto.PremiumInventoryBalanceDto
 import com.pynapli.shared.network.dto.PremiumInventoryType
 import com.pynapli.shared.network.dto.PremiumProductDto
@@ -12,7 +15,9 @@ import com.pynapli.shared.network.dto.SubscriptionTierDto
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class StoreStateHolderTest {
     @Test
@@ -169,7 +174,135 @@ class StoreStateHolderTest {
             stateHolder.purchase(selectTier())
 
             assertEquals(0, gateway.purchaseCount)
-            assertEquals(false, stateHolder.state.value.hasOwnPaidSubscription)
+            assertEquals(false, stateHolder.state.value.hasOwnSubscription)
+        }
+
+    @Test
+    fun aHeldOwnSubscriptionBlocksASecondCheckoutThoughThePlanIsFree() =
+        runTest {
+            val held = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.PAYMENT_ISSUE)
+            val repository =
+                FakeStoreRepository(
+                    firstEntitlementTier = SubscriptionTier.FREE,
+                    refreshedEntitlementTier = SubscriptionTier.FREE,
+                    firstOwnSubscription = held,
+                )
+            val gateway = FakeStorePurchaseGateway()
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+
+            assertEquals(0, gateway.purchaseCount)
+            assertEquals(SubscriptionTier.FREE, stateHolder.state.value.currentTier)
+            assertTrue(stateHolder.state.value.hasOwnSubscription)
+            assertTrue(stateHolder.state.value.tierPurchaseBlocked)
+        }
+
+    @Test
+    fun aPartnerCoveredMemberWhoAlsoPaysCanManageTheirOwnSubscription() =
+        runTest {
+            val repository =
+                FakeStoreRepository(
+                    firstEntitlementTier = SubscriptionTier.SELECT,
+                    refreshedEntitlementTier = SubscriptionTier.SELECT,
+                    paidSource = EntitlementSource.LINKED_PARTNER_BENEFIT,
+                    firstOwnSubscription = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.ACTIVE),
+                )
+            val gateway = FakeStorePurchaseGateway()
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+
+            assertEquals(0, gateway.purchaseCount)
+            assertTrue(stateHolder.state.value.hasOwnSubscription)
+        }
+
+    @Test
+    fun aPendingPaymentKeepsCheckoutClosedUntilALoadShowsTheSubscription() =
+        runTest {
+            val repository =
+                FakeStoreRepository(
+                    firstEntitlementTier = SubscriptionTier.FREE,
+                    refreshedEntitlementTier = SubscriptionTier.FREE,
+                )
+            val gateway =
+                FakeStorePurchaseGateway().apply {
+                    purchaseResult = StorePurchaseResult(message = "Purchase is pending in Google Play.", refreshEntitlement = false)
+                }
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+
+            assertEquals(1, gateway.purchaseCount)
+            assertNull(stateHolder.state.value.pendingPurchaseTier)
+            assertTrue(stateHolder.state.value.subscriptionPurchasePending)
+            stateHolder.purchase(socialTier())
+            assertEquals(1, gateway.purchaseCount)
+
+            // Still nothing on the server: stays closed.
+            stateHolder.load()
+            assertTrue(stateHolder.state.value.subscriptionPurchasePending)
+            stateHolder.purchase(socialTier())
+            assertEquals(1, gateway.purchaseCount)
+
+            // The pending purchase now shows as the member's own subscription: the flag gives way to it.
+            repository.ownSubscriptionAfterFirstLoad = OwnSubscriptionDto(SubscriptionTier.SELECT, OwnSubscriptionState.PENDING)
+            stateHolder.load()
+            assertFalse(stateHolder.state.value.subscriptionPurchasePending)
+            assertTrue(stateHolder.state.value.tierPurchaseBlocked)
+
+            // Once the plan has really ended (Free, no own subscription), Choose works again.
+            repository.ownSubscriptionAfterFirstLoad = null
+            stateHolder.load()
+            assertFalse(stateHolder.state.value.tierPurchaseBlocked)
+            stateHolder.purchase(socialTier())
+            assertEquals(2, gateway.purchaseCount)
+        }
+
+    @Test
+    fun aFailedReloadAfterAPurchaseKeepsCheckoutClosed() =
+        runTest {
+            val repository =
+                FakeStoreRepository(
+                    firstEntitlementTier = SubscriptionTier.FREE,
+                    refreshedEntitlementTier = SubscriptionTier.SELECT,
+                )
+            val gateway = FakeStorePurchaseGateway()
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            repository.failLoads = true
+            stateHolder.purchase(selectTier())
+
+            // The reload failed: the Store still shows the stale Free plan, but checkout stays closed.
+            assertEquals(SubscriptionTier.FREE, stateHolder.state.value.currentTier)
+            assertTrue(stateHolder.state.value.subscriptionPurchasePending)
+            stateHolder.purchase(socialTier())
+            assertEquals(1, gateway.purchaseCount)
+
+            // The next successful load shows the paid plan and clears the flag.
+            repository.failLoads = false
+            stateHolder.load()
+            assertEquals(SubscriptionTier.SELECT, stateHolder.state.value.currentTier)
+            assertFalse(stateHolder.state.value.subscriptionPurchasePending)
+        }
+
+    @Test
+    fun aCancelledOrFailedCheckoutLeavesChooseOpen() =
+        runTest {
+            val repository = FakeStoreRepository(firstEntitlementTier = SubscriptionTier.FREE, refreshedEntitlementTier = SubscriptionTier.FREE)
+            val gateway = FakeStorePurchaseGateway().apply { purchaseFailure = true }
+            val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
+
+            stateHolder.load()
+            stateHolder.purchase(selectTier())
+
+            assertFalse(stateHolder.state.value.subscriptionPurchasePending)
+            assertFalse(stateHolder.state.value.tierPurchaseBlocked)
+            assertEquals("Purchase canceled.", stateHolder.state.value.errorMessage)
         }
 }
 
@@ -177,9 +310,12 @@ private class FakeStoreRepository(
     private val firstEntitlementTier: String,
     private val refreshedEntitlementTier: String,
     private val paidSource: String = EntitlementSource.OWN_SUBSCRIPTION,
+    private val firstOwnSubscription: OwnSubscriptionDto? = null,
 ) : StoreRepository {
     var loadCount = 0
         private set
+    var ownSubscriptionAfterFirstLoad: OwnSubscriptionDto? = firstOwnSubscription
+    var failLoads = false
     var boostActivations = 0
         private set
 
@@ -198,6 +334,7 @@ private class FakeStoreRepository(
 
     override suspend fun loadStore(): AppResult<StoreUi> {
         loadCount += 1
+        if (failLoads) return AppResult.Failure(AppError(code = "NETWORK", message = "Couldn't load the Store."))
         val tier = if (loadCount == 1) firstEntitlementTier else refreshedEntitlementTier
         return AppResult.Success(
             StoreUi(
@@ -210,6 +347,7 @@ private class FakeStoreRepository(
                         listOf(PremiumInventoryBalanceDto(PremiumInventoryType.BOOST, quantity = 1))
                     },
                 entitlement = entitlement(tier, paidSource),
+                ownSubscription = if (loadCount == 1) firstOwnSubscription else ownSubscriptionAfterFirstLoad,
             ),
         )
     }
@@ -229,9 +367,13 @@ private class FakeStorePurchaseGateway : StorePurchaseGateway {
     var restoreCount = 0
         private set
 
+    var purchaseResult = StorePurchaseResult(message = "Purchase sent for verification.")
+    var purchaseFailure = false
+
     override suspend fun purchase(tier: SubscriptionTierDto): AppResult<StorePurchaseResult> {
         purchaseCount += 1
-        return AppResult.Success(StorePurchaseResult(message = "Purchase sent for verification."))
+        if (purchaseFailure) return AppResult.Failure(AppError(code = "BILLING_USER_CANCELED", message = "Purchase canceled."))
+        return AppResult.Success(purchaseResult)
     }
 
     override suspend fun purchaseProduct(product: PremiumProductDto): AppResult<StorePurchaseResult> {
@@ -253,6 +395,16 @@ private fun selectTier(): SubscriptionTierDto =
         linkedPartnerIncluded = true,
         features = listOf("Weekly Pineapple Likes"),
         playStoreProductId = "pynapli_select_monthly",
+    )
+
+private fun socialTier(): SubscriptionTierDto =
+    SubscriptionTierDto(
+        tier = SubscriptionTier.SOCIAL,
+        displayName = "Pynapli Social",
+        monthlyPriceUsdCents = 499,
+        linkedPartnerIncluded = true,
+        features = listOf("Saved filters"),
+        playStoreProductId = "pynapli_social_monthly",
     )
 
 private fun boostProduct(): PremiumProductDto =

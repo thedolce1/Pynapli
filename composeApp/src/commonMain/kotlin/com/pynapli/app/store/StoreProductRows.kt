@@ -41,17 +41,18 @@ internal fun StoreTierRow(
     // Web is read-only (founder-locked): plans stay visible, buy buttons don't render;
     // StoreManageOnMobileRow explains where purchases live.
     purchasesAvailable: Boolean = true,
-    // SUB-0: a paid member changes plan in the platform's subscription page, never by starting a
-    // second checkout (that would be a parallel, double-charged subscription). Null when the plan
-    // isn't the viewer's own subscription (a partner's plan, promo, admin): no action then.
-    onChangePlan: (() -> Unit)? = null,
+    // SUB-0: true when a checkout would start a second, parallel subscription (a paid plan, an own
+    // subscription on hold or pending, a checkout not confirmed yet): no Choose then.
+    tierPurchaseBlocked: Boolean = currentTier != SubscriptionTier.FREE,
+    // SUB-0: a member with their own subscription manages it in the platform's subscription page,
+    // never by starting a second checkout. Null when they have none (a partner's plan, promo, admin).
+    onManagePlan: (() -> Unit)? = null,
 ) {
     val isCurrent = tier.tier == currentTier
     val isFree = tier.tier == SubscriptionTier.FREE
-    val viewerHasPaidPlan = currentTier != SubscriptionTier.FREE
     // Hero (flagship) emphasis only matters as an upsell — drop it once the viewer is on the plan,
-    // or when a paid viewer can't act on it here (a partner's plan, promo, admin).
-    val showHero = isHero && !isCurrent && (!viewerHasPaidPlan || onChangePlan != null)
+    // or when the viewer can't act on it here (a partner's plan, promo, admin, a pending checkout).
+    val showHero = isHero && !isCurrent && (!tierPurchaseBlocked || onManagePlan != null)
     val purchaseInFlight = pendingPurchaseTier != null || pendingPurchaseProductId != null || isRestoringPurchases
     val isPurchasing = pendingPurchaseTier == tier.tier
     val background =
@@ -81,7 +82,7 @@ internal fun StoreTierRow(
     ) {
         if (showHero) {
             Text(
-                text = "Recommended",
+                text = RECOMMENDED_LABEL,
                 color = PynapliColors.Accent,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
@@ -121,10 +122,10 @@ internal fun StoreTierRow(
                 // Free for a paid member: downgrading is cancelling ("Manage or cancel subscription").
                 isFree || !purchasesAvailable -> Unit
 
-                viewerHasPaidPlan ->
-                    onChangePlan?.let { changePlan ->
-                        TextButton(onClick = changePlan, modifier = Modifier.handCursor()) {
-                            Text(CHANGE_PLAN_LABEL)
+                tierPurchaseBlocked ->
+                    onManagePlan?.let { managePlan ->
+                        TextButton(onClick = managePlan, modifier = Modifier.handCursor()) {
+                            Text(MANAGE_IN_PLAY_LABEL)
                         }
                     }
 
@@ -294,7 +295,10 @@ internal fun String.boostEndsLabel(
     }.getOrNull()
 
 internal const val YOUR_PLAN_LABEL = "Your plan"
-internal const val CHANGE_PLAN_LABEL = "Change plan"
+internal const val RECOMMENDED_LABEL = "Recommended"
+// SUB-0: Social and Select are separate Play products, so the Play page can't switch between them;
+// the label promises only what it does.
+internal const val MANAGE_IN_PLAY_LABEL = "Manage in Google Play"
 
 private fun Int.monthlyPriceLabel(): String {
     if (this <= 0) return "${'$'}0/mo"

@@ -105,6 +105,7 @@ class AndroidPlayBillingPurchaseGateway(
         if (connection.responseCode != BillingClient.BillingResponseCode.OK) {
             return billingFailure("BILLING_UNAVAILABLE", connection.debugMessage.ifBlank { "Google Play Billing is unavailable." })
         }
+        existingSubscriptionRefusal()?.let { return it }
 
         val productDetailsResult = queryProductDetails(productId)
         if (productDetailsResult is AppResult.Failure) return productDetailsResult
@@ -131,6 +132,34 @@ class AndroidPlayBillingPurchaseGateway(
                 .build()
 
         return launchCheckout(claim, activity, params)
+    }
+
+    /**
+     * SUB-0 (defence in depth behind the Store's own checks): this Google Play account already holds a
+     * Pynapli subscription, paid or pending, so a new checkout would start a second, parallel one and
+     * charge twice. That includes one the server hasn't seen yet (Play charged but the submit failed)
+     * and one bought by another Pynapli account on the same Google account. Fails closed: when Play
+     * can't say, no checkout. Null when checkout may open.
+     */
+    private suspend fun existingSubscriptionRefusal(): AppResult.Failure? {
+        val purchases =
+            when (val result = querySubscriptionPurchases()) {
+                is AppResult.Success -> result.value
+                is AppResult.Failure ->
+                    return billingFailure("BILLING_SUBSCRIPTIONS_UNKNOWN", "Couldn't check your Google Play subscriptions. Try again in a moment.")
+            }
+        val existing =
+            purchases.any { purchase ->
+                purchase.purchaseState == Purchase.PurchaseState.PURCHASED || purchase.purchaseState == Purchase.PurchaseState.PENDING
+            }
+        return if (existing) {
+            billingFailure(
+                "BILLING_SUBSCRIPTION_EXISTS",
+                "This Google Play account already has a Pynapli subscription. Manage it in Google Play.",
+            )
+        } else {
+            null
+        }
     }
 
     /**

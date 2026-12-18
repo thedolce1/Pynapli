@@ -2,6 +2,7 @@ package com.pynapli.app.store
 
 import androidx.compose.runtime.Immutable
 import com.pynapli.shared.network.dto.EntitlementSource
+import com.pynapli.shared.network.dto.OwnSubscriptionDto
 import com.pynapli.shared.network.dto.PremiumInventoryBalanceDto
 import com.pynapli.shared.network.dto.PremiumProductDto
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
@@ -27,15 +28,27 @@ data class StoreUiState(
     val localizedPrices: Map<String, String> = emptyMap(),
     // D3 (RT-5): covered by a partner's plan whose included units haven't started yet (server flag).
     val includedAllowancePending: Boolean = false,
+    // SUB-0: the viewer's own store subscription that hasn't ended (server), even one that grants
+    // nothing right now (on hold, paused, pending) or that a partner's plan overshadows.
+    val ownSubscription: OwnSubscriptionDto? = null,
+    // SUB-0: a subscription checkout came back paid or pending, and no load has shown the plan yet
+    // (pending payment, verification pending, or the reload failed). Tier checkout stays closed until
+    // a successful load shows a paid plan or an own subscription.
+    val subscriptionPurchasePending: Boolean = false,
 ) {
     val currentTier: String get() = entitlement?.tier ?: SubscriptionTier.FREE
 
-    // SUB-0: any paid plan (own, a linked partner's, promo, admin). A new checkout then would start a
-    // second, parallel subscription, so tier purchases are refused; changing plan is the platform's job.
+    // SUB-0: any paid plan (own, a linked partner's, promo, admin).
     val hasPaidPlan: Boolean get() = currentTier != SubscriptionTier.FREE
 
-    // The viewer pays for this plan themselves, so the platform's subscription page can change it.
-    val hasOwnPaidSubscription: Boolean get() = hasPaidPlan && entitlement?.source == EntitlementSource.OWN_SUBSCRIPTION
+    // The viewer pays for a subscription themselves (the plan they're on, or one on hold, paused or
+    // pending, or one a partner's plan overshadows), so the platform's subscription page manages it.
+    val hasOwnSubscription: Boolean
+        get() = ownSubscription != null || (hasPaidPlan && entitlement?.source == EntitlementSource.OWN_SUBSCRIPTION)
+
+    // SUB-0: a new tier checkout would start a second, parallel subscription (charged twice), so it is
+    // refused from every surface; changing plan is the platform's job.
+    val tierPurchaseBlocked: Boolean get() = hasPaidPlan || ownSubscription != null || subscriptionPurchasePending
 
     fun balanceFor(inventoryType: String): Int = balances.firstOrNull { it.inventoryType == inventoryType }?.quantity ?: 0
 }
@@ -54,6 +67,7 @@ data class StoreUi(
     val entitlement: SubscriptionEntitlementDto,
     val activeBoostEndsAt: String? = null,
     val includedAllowancePending: Boolean = false,
+    val ownSubscription: OwnSubscriptionDto? = null,
 )
 
 internal fun String.sortOrder(): Int =

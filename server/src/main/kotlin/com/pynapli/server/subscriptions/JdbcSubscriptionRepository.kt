@@ -24,6 +24,11 @@ class JdbcSubscriptionRepository(
         now: Instant,
     ): SubscriptionRecord? = entitlements.findBestActiveOwnSubscription(userId, now)
 
+    override suspend fun findOwnUnendedStoreSubscription(
+        userId: UUID,
+        now: Instant,
+    ): OwnStoreSubscriptionRecord? = entitlements.findOwnUnendedStoreSubscription(userId, now)
+
     override suspend fun findBestActiveLinkedPartnerSubscription(
         userId: UUID,
         now: Instant,

@@ -28,6 +28,8 @@ class StoreStateHolder(
                         entitlement = result.value.entitlement,
                         activeBoostEndsAt = result.value.activeBoostEndsAt,
                         includedAllowancePending = result.value.includedAllowancePending,
+                        ownSubscription = result.value.ownSubscription,
+                        subscriptionPurchasePending = it.subscriptionPurchasePending && !result.value.showsSubscription(),
                         isLoading = false,
                         errorMessage = null,
                     )
@@ -60,6 +62,8 @@ class StoreStateHolder(
                         entitlement = result.value.entitlement,
                         activeBoostEndsAt = result.value.activeBoostEndsAt,
                         includedAllowancePending = result.value.includedAllowancePending,
+                        ownSubscription = result.value.ownSubscription,
+                        subscriptionPurchasePending = it.subscriptionPurchasePending && !result.value.showsSubscription(),
                         purchaseMessage = "Your purchase is active.",
                     )
                 }
@@ -69,9 +73,10 @@ class StoreStateHolder(
 
     suspend fun purchase(tier: SubscriptionTierDto) {
         if (tier.tier == SubscriptionTier.FREE) return
-        // SUB-0: a member who already has a paid plan never starts a second subscription from any
-        // surface (that would charge twice); plan changes go through the platform's subscription page.
-        if (_state.value.hasPaidPlan) return
+        // SUB-0: a member who already has a paid plan, an own subscription (even on hold or pending), or
+        // a checkout not yet confirmed never starts a second subscription from any surface (that would
+        // charge twice); plan changes go through the platform's subscription page.
+        if (_state.value.tierPurchaseBlocked) return
         if (_state.value.pendingPurchaseTier != null) return
         if (_state.value.pendingPurchaseProductId != null) return
         if (_state.value.isRestoringPurchases) return
@@ -90,6 +95,9 @@ class StoreStateHolder(
                     it.copy(
                         pendingPurchaseTier = null,
                         pendingPurchaseProductId = null,
+                        // SUB-0: paid or pending at the store: no second checkout until a successful
+                        // load shows the plan (a pending payment, pending verification, a failed reload).
+                        subscriptionPurchasePending = true,
                         purchaseMessage = result.value.message,
                         errorMessage = null,
                     )
@@ -221,3 +229,6 @@ class StoreStateHolder(
         }
     }
 }
+
+// SUB-0: the load shows the subscription a checkout just bought (or any plan that blocks another).
+private fun StoreUi.showsSubscription(): Boolean = entitlement.tier != SubscriptionTier.FREE || ownSubscription != null

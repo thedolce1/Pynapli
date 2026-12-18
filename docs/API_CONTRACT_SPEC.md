@@ -888,6 +888,16 @@ separately.
 
 - Never trust client premium flags; the linked-partner benefit is server-computed.
 - `GET /v1/subscriptions/inventory` returns the tier catalog, product catalog and the user's balances.
+  SUB-0 (2026-12-18): it also carries `ownSubscription` (`OwnSubscriptionDto?`, default null, additive):
+  the caller's own Google Play / App Store subscription that hasn't ended, `{ tier, state }` with
+  `state` one of `active`, `payment_issue` (grace period or account hold), `pending` (pending
+  payment, paused, or not verified yet). Expired, revoked and refunded subscriptions are never
+  returned; active/grace count only inside their period, pending ones whatever their dates (Google
+  puts a held plan's expiry in the past) until untouched for 100 days. It is present even when the
+  plan grants nothing right now or a linked partner's plan covers the caller, so a client never offers
+  a second, parallel checkout; it carries no ids, tokens or dates. Play ON_HOLD and PAUSED purchases
+  are stored as `pending` (grants nothing, re-checked by the sync), a cancelled pending purchase as
+  `expired`.
 - `POST /v1/subscriptions/dev/purchases` is local/dev only: `403 DEV_STORE_PURCHASES_DISABLED` unless
   `PYNAPLI_DEV_STORE_PURCHASES_ENABLED=true` (off by default even locally since SEC-4; production-like
   startup refuses the flag), then `404` for anything but a direct loopback request (no proxy or tunnel

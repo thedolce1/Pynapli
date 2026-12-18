@@ -48,8 +48,9 @@ internal fun storeListIndexFor(
     val partnerBenefit = if (purchasesAvailable) 1 else 2
     // The plans section opens with the linked-partner benefit, then the Plans title.
     val firstTier = partnerBenefit + 2
-    // After the tiers, the products title.
-    val firstProduct = firstTier + state.tiers.size + 1
+    // After the tiers, the switch-plans note (SUB-0: an own subscription, mobile only), then the products title.
+    val switchPlansNote = if (purchasesAvailable && state.hasOwnSubscription) 1 else 0
+    val firstProduct = firstTier + state.tiers.size + switchPlansNote + 1
     return when (focus) {
         StorePaywallFocus.Plans -> partnerBenefit
         StorePaywallFocus.Social -> tierIndex(state, SubscriptionTier.SOCIAL)?.let { firstTier + it }
