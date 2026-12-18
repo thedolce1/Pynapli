@@ -3,12 +3,12 @@
 
 :root {
   /* Surfaces */
-  --bg: #0b0b0e;
-  --surface: #121216;
-  --surface-raised: #16161c;
-  --surface-pressed: #1e1e26;
-  --border: #23232c;
-  --border-soft: #1b1b22;
+  --bg: #150e1b;
+  --surface: #1a1221;
+  --surface-raised: #201727;
+  --surface-pressed: #25192e;
+  --border: #2d2236;
+  --border-soft: #231a2b;
 
   /* Text (warm off-white, not pure white) */
   --text: #f5f2ec;
@@ -17,8 +17,8 @@
   --text-3: #8a847c;
 
   /* Accent + semantics (from the app; accent used sparingly) */
-  --gold: #ffc928;
-  --gold-soft: rgba(255, 201, 40, 0.12);
+  --gold: #f5b544;
+  --gold-soft: rgba(245, 181, 68, 0.12);
   --online: #18d77a;
   --danger: #ff4d5e;
   --info: #4da3ff;

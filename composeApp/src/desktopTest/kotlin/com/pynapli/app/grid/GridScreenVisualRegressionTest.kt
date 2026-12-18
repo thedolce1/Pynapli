@@ -19,6 +19,7 @@ import com.pynapli.app.conversation.SampleConversationRepository
 import com.pynapli.app.design.PynapliTheme
 import com.pynapli.app.profile.ProfileDetailStateHolder
 import com.pynapli.app.profile.SamplePublicProfileRepository
+import com.pynapli.app.testsupport.PaletteClassifier
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -114,14 +115,15 @@ private fun ImageBitmap.assertGridVisualSignature(label: String) {
     // Combined dark + subdued-surface coverage. Threshold recalibrated 2026-05-31 when the
     // palette was refined to the design handoff (PynapliColors): the raised surface dropped from
     // #1A1A1A (lum 0.10, which fell in BOTH the dark <0.13 and sheetSurface 0.09-0.22 bands and
-    // was double-counted) to #16161C (lum ~0.086, counted once as dark). The screen is just as
-    // subdued; the sum shrank only because the band overlap shrank. 0.52 still asserts a
+    // was double-counted) to the then raised surface (lum ~0.086, counted once as dark). The
+    // screen is just as subdued; the sum shrank only because the band overlap shrank. 0.52 still asserts a
     // majority-dark premium surface.
     assertTrue(signature.darkRatio + signature.sheetSurfaceRatio > 0.52f, "$label should remain predominantly dark/subdued: $signature")
     // Recalibrated 2026-11-24 (plan G11): no-photo tiles are one neutral raised surface with a
     // silhouette instead of a coloured gradient picked by list position, so the old mid-tone
     // "tone block" check (> 0.25) no longer applies. The tiles now register in the subdued-surface
-    // band (#16161C); their top halves (above the bottom scrim) must still cover a visible share.
+    // band (SurfaceRaised); their top halves (above the bottom scrim) must still cover a visible
+    // share.
     assertTrue(signature.sheetSurfaceRatio > 0.15f, "$label should contain visible neutral Grid tiles: $signature")
     assertTrue(signature.brightRatio > 0.006f, "$label should contain legible light text/icons: $signature")
     // Threshold lowered 8 -> 4 (Grid handoff refinement): the per-tile online dot shrank from 8dp
@@ -179,13 +181,10 @@ private fun ImageBitmap.visualSignature(sampleStep: Int = 4): VisualSignature {
             }
             if (luminance > 0.74f) bright += 1
             if (green > 0.62f && red < 0.24f && blue in 0.22f..0.62f) onlineGreen += 1
-            if (red > 0.82f && green > 0.62f && blue < 0.24f) gold += 1
-            // Subdued surface band floor lowered 0.09 -> 0.08 on 2026-05-31 with the handoff
-            // palette refine (raised surfaceVariant #1A1A1A ~0.102 -> #16161C ~0.088); see the
-            // matching note in ConversationScreenInteractionTest. Base bg/surface stay below 0.08.
-            if (luminance in 0.08f..0.22f && maxOf(red, green, blue) - minOf(red, green, blue) < 0.08f) {
-                sheetSurface += 1
-            }
+            // Accent and subdued-surface pixels are classified by distance from the live tokens
+            // (testsupport/PaletteClassifier, UI-1 plum night), so a palette tune needs no edit here.
+            if (PaletteClassifier.isAccent(color)) gold += 1
+            if (PaletteClassifier.isRaisedSurface(color)) sheetSurface += 1
 
             x += sampleStep
         }

@@ -28,6 +28,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliTheme
 import com.pynapli.app.profile.BlockDialogTestTags
+import com.pynapli.app.testsupport.PaletteClassifier
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
@@ -762,13 +763,12 @@ private fun ImageBitmap.conversationVisualSignature(sampleStep: Int = 4): Conver
 
             sampled += 1
             if (luminance < 0.13f) dark += 1
-            // Subdued raised surface band. Floor lowered 0.09 -> 0.08 on 2026-05-31 when the
-            // palette was refined to the design handoff: incoming bubbles use surfaceVariant,
-            // which moved from #1A1A1A (lum ~0.102) to #16161C (lum ~0.088) and dipped just under
-            // the old 0.09 floor. 0.08 keeps the new raised surfaces counted (base bg #0B0B0E
-            // ~0.044 and surface #121216 ~0.072 stay below it, so this still isolates raised fills).
-            if (luminance in 0.08f..0.24f && color.channelSpread() < 0.10f) surface += 1
-            if (color.red > 0.82f && color.green > 0.62f && color.blue < 0.24f) gold += 1
+            // Subdued raised surfaces (incoming bubbles use surfaceVariant = SurfaceRaised) and the
+            // gold outgoing accent are classified by distance from the live tokens
+            // (testsupport/PaletteClassifier, UI-1 plum night): the app bg and plain Surface stay
+            // excluded, so this still isolates raised fills, and a palette tune needs no edit here.
+            if (PaletteClassifier.isRaisedSurface(color)) surface += 1
+            if (PaletteClassifier.isAccent(color)) gold += 1
             if (color.green > 0.62f && color.red < 0.24f && color.blue in 0.22f..0.62f) green += 1
             if (luminance > 0.74f) bright += 1
 
@@ -787,8 +787,6 @@ private fun ImageBitmap.conversationVisualSignature(sampleStep: Int = 4): Conver
 }
 
 private fun Color.luminanceApprox(): Float = (0.2126f * red) + (0.7152f * green) + (0.0722f * blue)
-
-private fun Color.channelSpread(): Float = maxOf(red, green, blue) - minOf(red, green, blue)
 
 private data class ConversationVisualSignature(
     val darkRatio: Float,

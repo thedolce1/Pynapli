@@ -131,7 +131,7 @@ private fun ProfileAvatar(
                 .clip(CircleShape)
                 .background(
                     Brush.linearGradient(
-                        listOf(PynapliColors.WarmBrown, PynapliColors.PartnerGold),
+                        listOf(PynapliColors.WarmPlaceholderDark, PynapliColors.WarmBrown),
                     ),
                 ).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
         contentAlignment = Alignment.Center,

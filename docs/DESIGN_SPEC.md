@@ -14,7 +14,10 @@ Token **values** live in code, not here:
 
 - Colors: `design/PynapliColors.kt` (`PynapliColors` dark palette is the default;
   `PynapliColorsLight`; roles in `PynapliSemantic`). The Material `ColorScheme` in
-  `PynapliTheme.kt` is **derived from** these objects and must not re-hardcode hexes.
+  `PynapliTheme.kt` is **derived from** these objects and must not re-hardcode hexes. The dark
+  scheme fills every Material role (surfaceContainer*, secondary*, tertiary*, *Container, inverse*,
+  outlineVariant, scrim, transparent surfaceTint) so stock components never show Material's baseline
+  lavender, and `MaterialTheme.shapes` is built from `PynapliShape`.
 - Spacing, layout, widths, header, shapes, type, sheets, motion, grid tile and swipe card:
   `design/PynapliDimens.kt` (`PynapliSpacing`, `PynapliLayout`, `PynapliContentWidth`,
   `PynapliHeaderTokens`, `PynapliShape`, `PynapliType`, `PynapliSheetTokens`, `PynapliMotion`,
@@ -32,7 +35,13 @@ Rules:
 - **Pick a `PynapliShape` by the element's role:** `SmallShape` grid tiles and indicators,
   `PhotoShape` photos and thumbnails, `CardShape` cards, banners, rows and inputs, `SheetShape`
   sheets (`DialogShape` for their wide-window dialog form), `PillShape` chips.
-- **Accent is pineapple gold `PynapliColors.Accent` (`#FFC928`, founder-locked).** Route every use
+- **Palette is plum night + honey gold (founder-locked 2026-12, slice UI-1).** Accent is honey gold
+  `PynapliColors.Accent` `#F5B544` (replaced `#FFC928`, which read as Grindr's yellow); text on it is
+  the dark `TextInverse`. The base ladder is plum: bg `#150E1B` (replaced the neutral `#0B0B0E`),
+  Surface `#1A1221`, SurfaceRaised `#201727`, SurfacePressed `#25192E`, BorderSoft `#231A2B`, Border
+  `#2D2236`. SurfacePressed is the ceiling: `TextTertiary` is 4.51:1 on it, so no text surface may
+  be lighter. Warning `#FFA23A` stays (CIEDE2000 ΔE 8.5 from honey, hue 32° vs 38°: pair it with an
+  icon or label, not colour alone). Route every accent use
   through that token so a swap is one edit. Gold is a premium/highlight accent, never the whole UI.
   Green (`PynapliSemantic.Online`) is only for online/available signals.
 - `PynapliColors.TextTertiary` is `#8A847C`, a founder-approved deviation for AA contrast. Don't

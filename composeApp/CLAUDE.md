@@ -6,7 +6,7 @@ Grid profile open/close must return to the exact same `LazyGridState` scroll pos
 
 Every modal goes through `design/PynapliSheet.kt`; never hand-roll a `ModalBottomSheet`.
 
-**Accent = pineapple-gold `#FFC928`** (founder-locked). Keep accent routed through the single token `PynapliColors.Accent` so any future swap is one edit, and use gold as a premium/highlight accent rather than flooding it across the UI. `TextTertiary` `#8A847C` is a founder-approved AA deviation; don't revert it.
+**Palette = plum night + honey gold** (founder-locked 2026-12, slice UI-1). Accent is honey gold `#F5B544` (replaced `#FFC928`, which read as Grindr's yellow); the base ladder is plum: bg `PynapliColors.Black` `#150E1B` (replaced `#0B0B0E`), Surface `#1A1221`, SurfaceRaised `#201727`, SurfacePressed `#25192E`, BorderSoft `#231A2B`, Border `#2D2236`. Don't restore the old gold or near-black. SurfacePressed is the lightest level `TextTertiary` still passes 4.5:1 on; don't lighten the ladder past it. Every Material `ColorScheme` role is filled from tokens in `PynapliTheme.kt` (no baseline lavender leaks); keep it that way when adding a role. Keep accent routed through the single token `PynapliColors.Accent` so any future swap is one edit, and use gold as a premium/highlight accent rather than flooding it across the UI. `TextTertiary` `#8A847C` is a founder-approved AA deviation; don't revert it.
 
 **Spacing is deliberately not on a fixed scale** (settled; don't re-litigate). Use `PynapliSpacing`/`PynapliLayout` where a shared rhythm genuinely applies (screen padding is `PynapliLayout.ScreenPadding`), hand-tune inside components, and **do not** add a spacing rule to the token guard. Section rhythm is 8dp or 12dp; the Grid stays denser on purpose.
 
@@ -14,4 +14,4 @@ Radii and colors **must** be tokens, not literals — enforced by `scripts/check
 
 Anything a pointer can activate carries `Modifier.handCursor(enabled = <its enabled>)` (design/PynapliPointer.kt); the same guard fails a clickable modifier or clickable Material control without it. Full-screen surfaces close on Esc with `Modifier.closeOnEscape` (design/PynapliEscape.kt). New chips or small icon buttons take `Modifier.wideChipHeight()` / `pynapliIconButtonSize(...)` (design/PynapliWideControls.kt) so they draw at 40dp on tablets and computers; phones keep the compact size.
 
-Update visual-regression goldens deliberately when restyling (they are loose luminance ratios, not pixel goldens).
+Update visual-regression goldens deliberately when restyling (they are loose luminance ratios, not pixel goldens). Accent and raised-surface pixels are classified by distance from the live tokens (`desktopTest/.../testsupport/PaletteClassifier.kt`), so a palette tune moves only the ratio thresholds; never hard-code a hex or channel box in a visual test.

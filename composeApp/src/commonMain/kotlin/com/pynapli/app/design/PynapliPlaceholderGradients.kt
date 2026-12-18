@@ -8,6 +8,10 @@ import androidx.compose.ui.graphics.Color
  * and cards before a photo loads. Previously each surface (Grid tiles, Swipe deck, Activity FOMO
  * grid, Profile hero) hardcoded its own palette and some were copy-pasted across files. This is the
  * single source so the same tone/seed maps to the same color everywhere with no drift.
+ *
+ * Plum night (UI-1, 2026-12): every dark stop sits on the plum base ladder, and the cool Material
+ * blue-greys (Slate, Graphite, Midnight) moved to dusky lavender/mauve so no tile reads grey-blue on
+ * plum. Hue families are kept so the twelve tones stay distinct from each other.
  */
 object PynapliPlaceholderGradients {
     /**
@@ -16,33 +20,35 @@ object PynapliPlaceholderGradients {
      */
     val cardTones: List<Brush> =
         listOf(
-            Brush.linearGradient(listOf(Color(0xFF2A2A2A), Color(0xFF7D5B3F))), // Warm
-            Brush.linearGradient(listOf(Color(0xFF263238), Color(0xFF607D8B))), // Slate
-            Brush.linearGradient(listOf(Color(0xFF1E1B1B), Color(0xFFB85C38))), // Rust
-            Brush.linearGradient(listOf(Color(0xFF252525), Color(0xFF455A40))), // DeepGreen
-            Brush.linearGradient(listOf(Color(0xFF2B2622), Color(0xFF9A6B38))), // Bronze
-            Brush.linearGradient(listOf(Color(0xFF202124), Color(0xFF6B7280))), // Graphite
-            Brush.linearGradient(listOf(Color(0xFF171717), Color(0xFF355C5B))), // Teal
-            Brush.linearGradient(listOf(Color(0xFF2E2524), Color(0xFF884C5E))), // Rose
-            Brush.linearGradient(listOf(Color(0xFF1C1B1A), Color(0xFF6D5D4F))), // Cocoa
-            Brush.linearGradient(listOf(Color(0xFF1F2421), Color(0xFF526E48))), // Moss
-            Brush.linearGradient(listOf(Color(0xFF212121), Color(0xFF7B6257))), // Stone
-            Brush.linearGradient(listOf(Color(0xFF1A202C), Color(0xFF57606A))), // Midnight
+            Brush.linearGradient(listOf(Color(0xFF2A2030), Color(0xFF7D5B4A))), // Warm
+            Brush.linearGradient(listOf(Color(0xFF221A2E), Color(0xFF6A6585))), // Slate
+            Brush.linearGradient(listOf(Color(0xFF1F1622), Color(0xFFB0583F))), // Rust
+            Brush.linearGradient(listOf(Color(0xFF231A28), Color(0xFF4A5A45))), // DeepGreen
+            Brush.linearGradient(listOf(Color(0xFF2A2030), Color(0xFF946A45))), // Bronze
+            Brush.linearGradient(listOf(Color(0xFF211827), Color(0xFF75687A))), // Graphite
+            Brush.linearGradient(listOf(Color(0xFF1A1221), Color(0xFF3A5A5E))), // Teal
+            Brush.linearGradient(listOf(Color(0xFF2C1F2B), Color(0xFF884C66))), // Rose
+            Brush.linearGradient(listOf(Color(0xFF1D1520), Color(0xFF6E5866))), // Cocoa
+            Brush.linearGradient(listOf(Color(0xFF1F1A24), Color(0xFF55694F))), // Moss
+            Brush.linearGradient(listOf(Color(0xFF221A26), Color(0xFF7B6268))), // Stone
+            Brush.linearGradient(listOf(Color(0xFF1C1428), Color(0xFF5A5578))), // Midnight
         )
 
     /** The 5 swipe-deck card gradients (distinct, warmer palette tuned for the larger card). */
     val swipeDeckTones: List<Brush> =
         listOf(
-            Brush.linearGradient(listOf(Color(0xFF2A2622), Color(0xFFB08A44))),
-            Brush.linearGradient(listOf(Color(0xFF17211E), Color(0xFF486C5D))),
-            Brush.linearGradient(listOf(Color(0xFF251D22), Color(0xFF854D62))),
-            Brush.linearGradient(listOf(Color(0xFF191F24), Color(0xFF53616D))),
-            Brush.linearGradient(listOf(Color(0xFF20201E), Color(0xFF72634F))),
+            // First stop was #B08A44 (an old-gold ochre) — moved to amber-rose so no placeholder
+            // card reads as the honey-gold accent.
+            Brush.linearGradient(listOf(Color(0xFF2A2030), Color(0xFFA0705A))),
+            Brush.linearGradient(listOf(Color(0xFF1A1A22), Color(0xFF486C5D))),
+            Brush.linearGradient(listOf(Color(0xFF251A27), Color(0xFF854D66))),
+            Brush.linearGradient(listOf(Color(0xFF1C1628), Color(0xFF5E5A78))),
+            Brush.linearGradient(listOf(Color(0xFF211A24), Color(0xFF725F5E))),
         )
 
     /** Profile hero backdrop shown behind the photo pager before/under the first image. */
     val profileHero: Brush =
-        Brush.linearGradient(listOf(Color(0xFF2B2622), Color(0xFF6D5D4F), Color(0xFF1C1B1A)))
+        Brush.linearGradient(listOf(Color(0xFF2A2030), Color(0xFF6E5866), Color(0xFF1A1221)))
 
     /**
      * Messaging avatar placeholder (inbox rows + the conversation header) shown before a thread
@@ -50,11 +56,11 @@ object PynapliPlaceholderGradients {
      * two surfaces previously copy-pasted the identical indigo→green pair.
      */
     val messagingAvatar: Brush =
-        Brush.linearGradient(listOf(Color(0xFF202031), Color(0xFF193831)))
+        Brush.linearGradient(listOf(Color(0xFF241A30), Color(0xFF1E3434)))
 
     /** Neutral locked/empty tile backdrop (e.g. gated Activity FOMO tiles). */
     val neutralTile: Brush =
-        Brush.verticalGradient(listOf(Color(0xFF1A1A20), Color(0xFF26262E)))
+        Brush.verticalGradient(listOf(Color(0xFF1C1423), Color(0xFF2A1F32)))
 
     /** Deterministic palette index from a string seed (sum of char codes), matching prior logic. */
     fun stableIndex(
