@@ -21,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -57,7 +59,10 @@ internal object ProfileComposerTags {
 
 /** "Say something…" pinned at the foot of a Grid profile: the first message, without leaving. */
 @Composable
-internal fun ProfileMessageComposer(composer: ProfileComposerUi) {
+internal fun ProfileMessageComposer(
+    composer: ProfileComposerUi,
+    focusRequester: FocusRequester? = null,
+) {
     Column(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -80,6 +85,7 @@ internal fun ProfileMessageComposer(composer: ProfileComposerUi) {
                 modifier =
                     Modifier
                         .weight(1f)
+                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                         .testTag(ProfileComposerTags.FIELD)
                         // Hardware keyboards: Enter sends, Shift+Enter breaks the line (as in a chat).
                         .onPreviewKeyEvent { event ->

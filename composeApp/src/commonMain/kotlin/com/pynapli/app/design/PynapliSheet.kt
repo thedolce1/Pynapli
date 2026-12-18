@@ -1,10 +1,12 @@
 package com.pynapli.app.design
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -183,6 +185,32 @@ fun PynapliBottomSheet(
                     }
                 }
         }
+    }
+}
+
+/**
+ * A full-window viewer (the profile photo viewer): black, edge to edge on every window size, with
+ * no sheet chrome, slide animation or drag-to-dismiss of its own, so pinch, pan and the caller's own
+ * gestures own the surface. Back, and Esc on a keyboard, call [onDismiss]. [secure] works as on
+ * [PynapliBottomSheet]: the viewer's own window is secure from its creation (Android
+ * `SecureFlagPolicy.SecureOn`) and the Activity window is held secure while it is shown.
+ */
+@Composable
+fun PynapliFullScreenViewer(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    secure: Boolean = false,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    if (secure) SecureWhileShown()
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = pynapliWideSheetDialogProperties(secure),
+    ) {
+        Box(
+            modifier = modifier.fillMaxSize().background(PynapliColors.Black),
+            content = content,
+        )
     }
 }
 

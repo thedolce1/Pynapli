@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.handCursor
@@ -46,6 +47,8 @@ internal fun ProfileActions(
     composer: ProfileComposerUi? = null,
     messagingUnavailableReason: String? = null,
     onVerifyToMessage: (() -> Unit)? = null,
+    // The photo viewer's Message focuses the composer's field through this.
+    composerFocusRequester: FocusRequester? = null,
 ) {
     val showComposer = allowGridMessages && composer != null
     val showVerify =
@@ -186,7 +189,7 @@ internal fun ProfileActions(
             )
         }
         if (showComposer && composer != null) {
-            ProfileMessageComposer(composer = composer)
+            ProfileMessageComposer(composer = composer, focusRequester = composerFocusRequester)
         }
     }
 }

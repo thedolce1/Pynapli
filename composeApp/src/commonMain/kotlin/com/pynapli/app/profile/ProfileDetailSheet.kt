@@ -8,18 +8,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -37,6 +43,7 @@ import com.pynapli.app.grid.GridLinkedPartnerUi
 import com.pynapli.shared.distance.formatDistanceForUnit
 import com.pynapli.shared.presence.LastActiveBucket
 import com.pynapli.shared.settings.AppSettings
+import kotlinx.coroutines.launch
 
 /** "Like back" offer on a profile (from Likes You, or the profile's own, P-3b R6); [done] once answered. */
 data class LikeBackUi(
@@ -171,6 +178,8 @@ internal fun ProfileDetailContent(
     pineappleLike: Boolean = false,
     pineappleNote: String? = null,
     onRemoveFromActivity: (() -> Unit)? = null,
+    // Called once the photo viewer has closed (not via Message), so the host can take keyboard focus back.
+    onPhotoViewerClosed: () -> Unit = {},
 ) {
     val card = state.selectedCard ?: return
     val profile = state.profile
@@ -187,6 +196,42 @@ internal fun ProfileDetailContent(
     var showReportDialog by remember { mutableStateOf(false) }
     var reportAlbumId by remember { mutableStateOf<String?>(null) }
     val sidePadding = PynapliSheetTokens.ContentHorizontalPadding
+
+    // Own preview shows the owner's own photos, including ones still being reviewed (labelled),
+    // which the public profile leaves out until they are approved. G2-2: the server's stable keys
+    // (never the owner's own preview, which has none).
+    val ownPreview = state.ownPreviewPhotos.isNotEmpty()
+    val photos =
+        heroPhotos(
+            photoUrls = state.ownPreviewPhotos.map { it.url }.ifEmpty { profile?.photoUrls.orEmpty() },
+            profilePhotoUrl = profilePhotoUrl,
+            photoCacheKeys = if (ownPreview) emptyList() else profile?.photoCacheKeys.orEmpty(),
+            profilePhotoCacheKey = if (profile?.profilePhotoUrl != null) profile.profilePhotoCacheKey else card.thumbnailCacheKey,
+        )
+    val heroPager = rememberPagerState(pageCount = { photos.size.coerceAtLeast(1) })
+    val heroScope = rememberCoroutineScope()
+    var photoViewerOpen by remember { mutableStateOf(false) }
+    val composerFocus = remember { FocusRequester() }
+    val currentOnPhotoViewerClosed by rememberUpdatedState(onPhotoViewerClosed)
+    // Where keyboard focus goes once the viewer has closed: the composer's field (its Message) or back to
+    // the host. The viewer's window holds focus until it has gone, so this waits a frame after it.
+    var afterPhotoViewer by remember { mutableStateOf<(() -> Unit)?>(null) }
+    LaunchedEffect(afterPhotoViewer, photoViewerOpen) {
+        val then = afterPhotoViewer ?: return@LaunchedEffect
+        if (photoViewerOpen) return@LaunchedEffect
+        withFrameNanos { }
+        then()
+        // Last: clearing it restarts this effect.
+        afterPhotoViewer = null
+    }
+    val viewerMessage =
+        viewerMessageTarget(
+            actionMode = actionMode,
+            profileLoaded = profile != null,
+            isOwnProfile = state.isOwnProfile,
+            allowGridMessages = profile?.allowGridMessages == true,
+            hasComposer = composer != null,
+        )
 
     // Present every profile peek (Grid, Swipe, Activity, Messages, hub preview) at one
     // consistent near-full height with primary actions pinned to the bottom edge, so short
@@ -224,6 +269,7 @@ internal fun ProfileDetailContent(
                                     composer = composer,
                                     messagingUnavailableReason = profile.messagingUnavailableReason,
                                     onVerifyToMessage = onVerifyToMessage,
+                                    composerFocusRequester = composerFocus,
                                 )
                             }
 
@@ -257,21 +303,16 @@ internal fun ProfileDetailContent(
             online = profile?.online ?: card.online,
             distanceLabel = distanceLabel,
             neighborhood = profile?.neighborhood,
-            // Own preview shows the owner's own photos, including ones still being reviewed (labelled),
-            // which the public profile leaves out until they are approved.
-            photoUrls = state.ownPreviewPhotos.map { it.url }.ifEmpty { profile?.photoUrls.orEmpty() },
+            photos = photos,
+            pagerState = heroPager,
             beingReviewedPhotoUrls =
                 state.ownPreviewPhotos
                     .filter { it.beingReviewed }
                     .map { it.url }
                     .toSet(),
-            profilePhotoUrl = profilePhotoUrl,
-            // G2-2: the server's stable keys (never the owner's own preview, which has none), and the
-            // Grid tile's key so the first page paints the cached small photo while the original loads.
-            photoCacheKeys = if (state.ownPreviewPhotos.isEmpty()) profile?.photoCacheKeys.orEmpty() else emptyList(),
-            profilePhotoCacheKey = if (profile?.profilePhotoUrl != null) profile.profilePhotoCacheKey else card.thumbnailCacheKey,
+            // The Grid tile's key, so the first page paints the cached small photo while the original loads.
             firstPhotoPlaceholderCacheKey =
-                if (state.ownPreviewPhotos.isEmpty()) profile?.profilePhotoThumbnailCacheKey ?: card.thumbnailCacheKey else null,
+                if (!ownPreview) profile?.profilePhotoThumbnailCacheKey ?: card.thumbnailCacheKey else null,
             onDismiss = onDismiss,
             onHideClick = { showHideConfirm = true },
             onBlockClick = { showBlockConfirm = true },
@@ -286,6 +327,7 @@ internal fun ProfileDetailContent(
             onToggleFavorite = onToggleFavorite?.takeIf { profile != null },
             photosByTap = photosByTap,
             onRemoveFromActivity = onRemoveFromActivity,
+            onOpenPhoto = { photoViewerOpen = true }.takeIf { photos.isNotEmpty() },
         )
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = sidePadding),
@@ -346,6 +388,35 @@ internal fun ProfileDetailContent(
                 }
             }
         }
+    }
+
+    if (photoViewerOpen && photos.isNotEmpty()) {
+        ProfilePhotoViewer(
+            photos = photos,
+            initialPage = heroPager.currentPage,
+            // Every page, so the hero is on the viewer's photo whichever way it closes (button, back, Esc, drag).
+            onPageChange = { page -> if (page != heroPager.currentPage) heroScope.launch { heroPager.scrollToPage(page) } },
+            onDismiss = {
+                photoViewerOpen = false
+                afterPhotoViewer = { currentOnPhotoViewerClosed() }
+            },
+            onMessage =
+                when (viewerMessage) {
+                    ViewerMessageTarget.None -> null
+                    ViewerMessageTarget.Message -> {
+                        {
+                            photoViewerOpen = false
+                            onMessage()
+                        }
+                    }
+                    ViewerMessageTarget.FocusComposer -> {
+                        {
+                            photoViewerOpen = false
+                            afterPhotoViewer = { runCatching { composerFocus.requestFocus() } }
+                        }
+                    }
+                },
+        )
     }
 
     if (showBlockConfirm) {

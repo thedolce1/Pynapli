@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,8 +75,10 @@ internal fun ProfileHero(
     online: Boolean,
     distanceLabel: String?,
     neighborhood: String?,
-    photoUrls: List<String>,
-    profilePhotoUrl: String?,
+    // The photos (heroPhotos) and the pager over them, hoisted so the photo viewer opens on, and
+    // hands back, the same page.
+    photos: List<HeroPhoto>,
+    pagerState: PagerState,
     onDismiss: () -> Unit,
     onHideClick: () -> Unit,
     onBlockClick: () -> Unit,
@@ -93,30 +96,17 @@ internal fun ProfileHero(
     photosByTap: Boolean = false,
     // Own preview only: photos the owner can see that others can't yet (moderation pending).
     beingReviewedPhotoUrls: Set<String> = emptySet(),
-    // G2-2: the server's stable cache keys for [photoUrls] (index for index) and [profilePhotoUrl];
-    // keys only name bytes, the URLs still guard access. Empty/null = cache by URL as before.
-    photoCacheKeys: List<String> = emptyList(),
-    profilePhotoCacheKey: String? = null,
     // The key the first photo's small Grid version may already be cached under: painted while the
     // original loads, so opening a profile from the Grid shows the face at once.
     firstPhotoPlaceholderCacheKey: String? = null,
     // AC-7 (A20): opened from Activity; null hides the menu item.
     onRemoveFromActivity: (() -> Unit)? = null,
+    // Opens the full-screen photo viewer on the current photo; null = photos don't open.
+    onOpenPhoto: (() -> Unit)? = null,
 ) {
     val lastSeen = lastActiveLabel?.takeUnless { online }
-    val photos =
-        remember(photoUrls, profilePhotoUrl) {
-            photoUrls.ifEmpty { listOfNotNull(profilePhotoUrl) }
-        }
-    val photoKeys =
-        remember(photoUrls, photoCacheKeys, profilePhotoCacheKey) {
-            when {
-                photoUrls.isEmpty() -> listOf(profilePhotoCacheKey)
-                photoCacheKeys.size == photoUrls.size -> photoCacheKeys
-                else -> photoUrls.map { null }
-            }
-        }
-    val pagerState = rememberPagerState(pageCount = { photos.size.coerceAtLeast(1) })
+    val currentPhoto = pagerState.currentPage
+    val tapZones = photosByTap && photos.size > 1
     val photoScope = rememberCoroutineScope()
 
     // 4:5 portrait at the sheet's full width, capped to a share of the window so the name row and
@@ -131,6 +121,7 @@ internal fun ProfileHero(
             Modifier
                 .fillMaxWidth()
                 .testTag(ProfileDetailTags.HERO)
+                .semantics { if (photos.size > 1) stateDescription = "Photo ${currentPhoto + 1} of ${photos.size}" }
                 .background(PynapliPlaceholderGradients.profileHero),
     ) {
         val heroHeight = minOf(maxWidth * HERO_ASPECT_HEIGHT_PER_WIDTH, windowHeight * HERO_MAX_WINDOW_FRACTION)
@@ -144,13 +135,14 @@ internal fun ProfileHero(
                     AsyncImage(
                         model =
                             rememberCachedImageModel(
-                                url = photos[page],
-                                cacheKey = photoKeys.getOrNull(page),
-                                placeholderCacheKey = firstPhotoPlaceholderCacheKey?.takeIf { page == 0 && it != photoKeys.getOrNull(0) },
+                                url = photos[page].url,
+                                cacheKey = photos[page].cacheKey,
+                                placeholderCacheKey = firstPhotoPlaceholderCacheKey?.takeIf { page == 0 && it != photos[0].cacheKey },
                             ),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
+                        // A tap opens the viewer. On the page itself, not an overlay, so the pager keeps its swipe.
+                        modifier = Modifier.fillMaxSize().then(if (tapZones || onOpenPhoto == null) Modifier else openPhotoModifier(onOpenPhoto)),
                     )
                 }
             }
@@ -167,13 +159,19 @@ internal fun ProfileHero(
                         ),
             )
 
-            if (photosByTap && photos.size > 1) {
-                // Under the top-row buttons in z-order, so the star, menu and close keep their taps.
+            if (tapZones) {
+                // Thirds: previous, open the viewer, next. Under the top-row buttons in z-order, so the
+                // star, menu and close keep their taps.
                 Row(modifier = Modifier.matchParentSize().testTag(ProfileDetailTags.PHOTO_TAP_ZONES)) {
                     PhotoTapZone(
                         label = "Previous photo",
                         enabled = pagerState.currentPage > 0,
                         onTap = { photoScope.launch { pagerState.scrollToPage(pagerState.currentPage - 1) } },
+                    )
+                    PhotoTapZone(
+                        label = OPEN_PHOTO_LABEL,
+                        enabled = onOpenPhoto != null,
+                        onTap = { onOpenPhoto?.invoke() },
                     )
                     PhotoTapZone(
                         label = "Next photo",
@@ -201,14 +199,14 @@ internal fun ProfileHero(
                                     .height(3.dp)
                                     .clip(PynapliShape.PillShape)
                                     .background(
-                                        if (index == pagerState.currentPage) PynapliColors.OnPhotoStroke else PynapliColors.OnPhotoIndicatorInactive,
+                                        if (index == currentPhoto) PynapliColors.OnPhotoStroke else PynapliColors.OnPhotoIndicatorInactive,
                                     ),
                         )
                     }
                 }
             }
 
-            if (photos.getOrNull(pagerState.currentPage)?.let { it in beingReviewedPhotoUrls } == true) {
+            if (photos.getOrNull(currentPhoto)?.let { it.url in beingReviewedPhotoUrls } == true) {
                 Text(
                     text = BEING_REVIEWED_LABEL,
                     color = PynapliColors.OnPhotoPrimary,
@@ -378,7 +376,16 @@ internal fun ProfileHero(
 private const val HERO_ASPECT_HEIGHT_PER_WIDTH = 1.25f
 private const val HERO_MAX_WINDOW_FRACTION = 0.55f
 
-/** Half of the hero photo: a tap moves one photo back or forward. */
+internal const val OPEN_PHOTO_LABEL = "Open photo"
+
+/** The whole photo as one "Open photo" button (no ripple over a photo). */
+private fun openPhotoModifier(onOpen: () -> Unit): Modifier =
+    Modifier
+        .handCursor()
+        .clickable(interactionSource = null, indication = null, onClickLabel = OPEN_PHOTO_LABEL, role = Role.Button, onClick = onOpen)
+        .semantics { contentDescription = OPEN_PHOTO_LABEL }
+
+/** A third of the hero photo: a tap moves one photo back or forward, or opens the viewer. */
 @Composable
 private fun RowScope.PhotoTapZone(
     label: String,
