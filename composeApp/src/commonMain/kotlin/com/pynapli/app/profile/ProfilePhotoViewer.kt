@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import coil3.compose.AsyncImage
 import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.PynapliFullScreenViewer
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
@@ -372,6 +374,7 @@ internal fun ProfilePhotoViewer(
                         modifier =
                             Modifier
                                 .align(Alignment.BottomCenter)
+                                .widthIn(max = PynapliContentWidth.Form)
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 18.dp)
                                 .handCursor()

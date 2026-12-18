@@ -33,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -378,9 +379,14 @@ private const val HERO_MAX_WINDOW_FRACTION = 0.55f
 
 internal const val OPEN_PHOTO_LABEL = "Open photo"
 
-/** The whole photo as one "Open photo" button (no ripple over a photo). */
+/**
+ * The whole photo as one "Open photo" button (no ripple over a photo). Like the tap zones it never takes
+ * keyboard focus: a mouse click would otherwise pull focus off the Grid pager's surface, and after the
+ * viewer closes it lands back here and is dropped, leaving Left/Right dead. Screen readers keep the action.
+ */
 private fun openPhotoModifier(onOpen: () -> Unit): Modifier =
     Modifier
+        .focusProperties { canFocus = false }
         .handCursor()
         .clickable(interactionSource = null, indication = null, onClickLabel = OPEN_PHOTO_LABEL, role = Role.Button, onClick = onOpen)
         .semantics { contentDescription = OPEN_PHOTO_LABEL }
@@ -398,6 +404,8 @@ private fun RowScope.PhotoTapZone(
             Modifier
                 .weight(1f)
                 .fillMaxHeight()
+                // Never focusable (see openPhotoModifier): the pager surface keeps the arrow keys.
+                .focusProperties { canFocus = false }
                 .handCursor(enabled = enabled)
                 .clickable(
                     interactionSource = interactions,

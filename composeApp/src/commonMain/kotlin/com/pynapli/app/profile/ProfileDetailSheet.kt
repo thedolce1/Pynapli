@@ -214,13 +214,16 @@ internal fun ProfileDetailContent(
     val composerFocus = remember { FocusRequester() }
     val currentOnPhotoViewerClosed by rememberUpdatedState(onPhotoViewerClosed)
     // Where keyboard focus goes once the viewer has closed: the composer's field (its Message) or back to
-    // the host. The viewer's window holds focus until it has gone, so this waits a frame after it.
+    // the host. The viewer's window holds focus until it has gone, and on the web focus settles a few frames
+    // later, so this asks again over several frames (asking for focus already held is a no-op).
     var afterPhotoViewer by remember { mutableStateOf<(() -> Unit)?>(null) }
     LaunchedEffect(afterPhotoViewer, photoViewerOpen) {
         val then = afterPhotoViewer ?: return@LaunchedEffect
         if (photoViewerOpen) return@LaunchedEffect
-        withFrameNanos { }
-        then()
+        repeat(FOCUS_HANDBACK_FRAMES) {
+            withFrameNanos { }
+            then()
+        }
         // Last: clearing it restarts this effect.
         afterPhotoViewer = null
     }
@@ -531,6 +534,9 @@ private fun PineappleLikeSection(note: String?) {
         }
     }
 }
+
+// Frames over which focus is handed back after the photo viewer closes (see afterPhotoViewer).
+private const val FOCUS_HANDBACK_FRAMES = 10
 
 internal const val PROFILE_PINEAPPLE_LIKE_TAG = "profile-pineapple-like"
 internal const val PROFILE_PINEAPPLE_NOTE_TAG = "profile-pineapple-note"
