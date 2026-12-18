@@ -20,8 +20,8 @@ Core rule:
 | Partner invite | none of its own | The linked partner and the third party accept | The partner joins an existing chat, which becomes a group and keeps its origin |
 
 A client opens a conversation (`POST /v1/messages/threads`) with `grid` or `swipe` only; any other value is
-`INVALID_CONVERSATION_ORIGIN` (400). MC-7 (P1): the retired `intro_note` origin is gone. The server never created
-one (it was always refused), and the V164 CHECK still lists it, unused. Clients treat `origin` as an open string:
+`INVALID_CONVERSATION_ORIGIN` (400). MC-7 (P1): the retired `intro_note` origin is gone (its open was already
+refused, as `MESSAGING_NOT_ALLOWED`); the V164 CHECK still lists it, unused. Clients treat `origin` as an open string:
 an unknown value renders as a plain inbox row with no chip, never an error. A Pineapple Like note shows on the
 like in Activity and never opens a chat.
 
@@ -158,6 +158,11 @@ as `ConversationDto.newMatch`; clients render it and do not infer it from origin
   marks it read) is cleared without a separate tap: a thread on screen counts as seen.
 - Blocks drop the whole conversation from the inbox, rail item included. An unmatch deletes the match,
   which ends it. Deleted, banned and hidden counterparts are handled exactly as for the conversation.
+- The rail reveals only that the two matched, which both already know. Matches made before V115 whose
+  conversation has any message are cleared for both; those without messages show as before.
+- The hint under a rail-only inbox says "Say hi" only when every rail match is still empty; with a
+  match that already has messages it says "Tap a new match to open your conversation."
+- Clients refetch the inbox after opening a rail item; WebSocket deltas stay a refetch hint.
 
 ## Unmatch (S2-1, 2026-12-01)
 
@@ -193,11 +198,6 @@ unmatch, and from older servers). `POST /v1/swipe/unmatch` (SWIPE_IMPLEMENTATION
   clients) only the named pair's match ends; in a psync group the partner of that pair always leaves,
   whoever unmatched, so T unmatching A leaves B and T talking. Matches made before P-8 keep their two 1:1s,
   and an unmatch there ends only the viewer's own.
-- The rail reveals only that the two matched, which both already know. Matches made before V115 whose
-  conversation has any message are cleared for both; those without messages show as before.
-- The hint under a rail-only inbox says "Say hi" only when every rail match is still empty; with a
-  match that already has messages it says "Tap a new match to open your conversation."
-- Clients refetch the inbox after opening a rail item; WebSocket deltas stay a refetch hint.
 
 ## Partner Invite Flow
 
@@ -386,8 +386,8 @@ Message media rules:
 Base states:
 
 - Sending (client-only "Sending…" bubble, MC-6)
-- Sent
-- Delivered
+- `MessageDto.deliveryStatus`: `sent` or `read` on the viewer's own messages (`read` is server-masked, below),
+  `received` on everyone else's, plus `held_for_review` (shown to the sender only) and `deleted`
 - Failed (client-only "Not sent" with Retry, MC-6)
 
 Paid states:
@@ -609,6 +609,8 @@ Do not paywall:
 - Leaving a chat.
 - Blocking/reporting.
 - Revoking album access.
+
+## Implementation Notes
 
 Current implementation note:
 
