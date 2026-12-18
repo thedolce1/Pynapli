@@ -523,7 +523,7 @@ for everyone: no plan gate, no counter, no upsell.
 
 A second camera always works, so copy only ever says "screenshots are blocked", never "can't be saved".
 
-**Legacy drain.** The old disappearing-message timers (removed in MC-VO, V195; the expiry route is 404) leave only already-stamped `expires_at` rows, still filtered and purged until a contract migration drops the columns (IMPLEMENTATION_AUDIT "MC-VO follow-ups").
+**Legacy drain.** The old disappearing-message timers (removed in MC-VO, V195; the expiry route is 404) leave only already-stamped `expires_at` rows, still filtered and purged until a contract migration drops the columns (IMPLEMENTATION_AUDIT "MC-VO follow-ups"). Purges run after `PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS` (default 30; TRUST_AND_SAFETY_SPEC). Old "Disappearing messages set to …" system notices (`message_type = 'system'`) still render in the thread as history.
 
 ## Blocking And Reporting
 
@@ -614,6 +614,9 @@ Do not paywall:
 
 Current implementation note:
 
+- A counterpart whose account was deleted reads "Deleted member", and any other non-active account reads "Unavailable member" (labelled by the server in place of the display name).
+- The inbox is cursor-paged (`nextCursor`; a bad cursor is `400 INVALID_CONVERSATION_CURSOR`).
+- Deleting a message and leaving a chat both ask for confirmation first.
 - Linked-partner chat invites emit `partner_chat_invite` Activity rows for the invited partner after the messaging repository creates the invite.
 - Partner invite consent is tracked in `partner_chat_invites`: the linked partner can accept first, but remains an invited participant until the existing third party also approves.
 - If the existing third party declines, or the invited partner declines, the invited partner is removed from the thread context and a 24-hour cooldown blocks re-inviting that same partner to that same thread.
