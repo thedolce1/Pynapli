@@ -5,6 +5,7 @@ import com.pynapli.shared.network.MessageStreamClient
 import com.pynapli.shared.network.dto.MessageDeltaDto
 import com.pynapli.shared.network.dto.MessageDeltaType
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -13,6 +14,8 @@ class MessagesRealtimeCoordinator(
     private val client: MessageStreamClient,
     private val messagesStateHolder: MessagesStateHolder,
     private val conversationStateHolder: ConversationStateHolder,
+    // MC-8 (M18): how long a delta-driven inbox refetch waits for more deltas, so a burst costs one inbox fetch.
+    private val inboxDebounceMs: Long = INBOX_DEBOUNCE_MS,
 ) {
     // MC-5 (P6): a socket was up at least once. Outlives [run], which the mobile shells cancel in the background.
     private var connectedBefore = false
@@ -33,6 +36,18 @@ class MessagesRealtimeCoordinator(
                     while (true) {
                         delay(TYPING_EXPIRY_SWEEP_MS)
                         conversationStateHolder.clearExpiredTypingIndicators()
+                    }
+                }
+                // MC-8 (M18): deltas only mark the inbox stale; one refetch runs [inboxDebounceMs] after the first of a
+                // burst, and a delta landing during that fetch earns one more after it. Load, pull to refresh, resume
+                // and reconnect refetch at once, as before.
+                val inboxStale = Channel<Unit>(Channel.CONFLATED)
+                launch {
+                    while (true) {
+                        inboxStale.receive()
+                        delay(inboxDebounceMs)
+                        inboxStale.tryReceive()
+                        messagesStateHolder.refreshSilently()
                     }
                 }
                 // Back after a drop: messages sent meanwhile had no delta, so refetch the inbox and thread. Quiet: a
@@ -62,7 +77,7 @@ class MessagesRealtimeCoordinator(
                             if (run == currentRun) messagesStateHolder.setRealtimeConnected(connected)
                         },
                     ).collect { delta ->
-                        applyMessageDelta(delta, messagesStateHolder, conversationStateHolder)
+                        applyMessageDelta(delta, messagesStateHolder, conversationStateHolder) { inboxStale.trySend(Unit) }
                     }
             }
         } finally {
@@ -72,6 +87,7 @@ class MessagesRealtimeCoordinator(
 
     private companion object {
         const val TYPING_EXPIRY_SWEEP_MS = 1_000L
+        const val INBOX_DEBOUNCE_MS = 500L
     }
 }
 
@@ -79,11 +95,13 @@ class MessagesRealtimeCoordinator(
  * One message delta. MC-4 (M1): a MESSAGE_READ (a read receipt, the viewer's own or someone else's) refetches the
  * open thread WITHOUT a read mark of its own; answering it with POST /read is what made two open chats ping-pong.
  * MC-4 (M10): the open thread first, so its read mark lands before the inbox fetch and the row never flashes unread.
+ * MC-8 (M18): [refreshInbox] is how the inbox catches up; the coordinator passes its debounced one.
  */
 internal suspend fun applyMessageDelta(
     delta: MessageDeltaDto,
     messagesStateHolder: MessagesStateHolder,
     conversationStateHolder: ConversationStateHolder,
+    refreshInbox: suspend () -> Unit = { messagesStateHolder.refreshSilently() },
 ) {
     when (delta.type) {
         MessageDeltaType.TYPING_STARTED ->
@@ -102,7 +120,7 @@ internal suspend fun applyMessageDelta(
                 conversationId = delta.conversationId,
                 markRead = delta.type != MessageDeltaType.MESSAGE_READ,
             )
-            messagesStateHolder.refreshSilently()
+            refreshInbox()
         }
     }
 }

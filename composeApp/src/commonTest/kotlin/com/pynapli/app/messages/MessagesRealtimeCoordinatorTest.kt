@@ -12,14 +12,17 @@ import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationListResponseDto
 import com.pynapli.shared.network.dto.ConversationPartnerInviteResponseDto
 import com.pynapli.shared.network.dto.MessageDeltaDto
+import com.pynapli.shared.network.dto.MessageDeltaType
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -113,6 +116,58 @@ class MessagesRealtimeCoordinatorTest {
             newRun.cancel()
             factory.sessions[1].end()
         }
+
+    /**
+     * MC-8 (M18): a burst of deltas (a busy group, read receipts) costs one inbox fetch, not one per delta: the
+     * delta-driven refetch waits for the burst, and a delta during that fetch earns exactly one more after it.
+     */
+    @Test
+    fun burstDeltasCoalesceToOneFetch() =
+        runTest {
+            val repository = CountingMessagesRepository()
+            val inbox = MessagesStateHolder(repository)
+            val factory = MessageSessionFactory()
+            val client =
+                JsonStreamClient(
+                    deserializer = MessageDeltaDto.serializer(),
+                    sessionFactory = factory,
+                    tokenProvider = StaticAccessTokenProvider("token"),
+                )
+            val coordinator =
+                MessagesRealtimeCoordinator(client, inbox, ConversationStateHolder(SampleConversationRepository()), inboxDebounceMs = 500)
+            val run = backgroundScope.launch { coordinator.run() }
+            factory.awaitSession(0)
+            runCurrent()
+            assertEquals(0, repository.listCalls)
+
+            repeat(5) { index -> factory.sessions[0].push(delta(MessageDeltaType.MESSAGE_CREATED, "m$index")) }
+            factory.sessions[0].push(delta(MessageDeltaType.MESSAGE_READ, null))
+            runCurrent()
+            assertEquals(0, repository.listCalls, "the burst is still settling")
+            advanceTimeBy(501)
+            runCurrent()
+            assertEquals(1, repository.listCalls, "six deltas, one inbox fetch")
+
+            advanceTimeBy(5_000)
+            runCurrent()
+            assertEquals(1, repository.listCalls, "nothing more without a new delta")
+
+            factory.sessions[0].push(delta(MessageDeltaType.MESSAGE_CREATED, "late"))
+            runCurrent()
+            advanceTimeBy(501)
+            runCurrent()
+            assertEquals(2, repository.listCalls, "a later delta still refetches")
+            run.cancel()
+        }
+
+    private fun delta(
+        type: String,
+        messageId: String?,
+    ): String =
+        Json.encodeToString(
+            MessageDeltaDto.serializer(),
+            MessageDeltaDto(type = type, conversationId = "conversation-1", occurredAt = "2026-12-17T00:00:00Z", messageId = messageId),
+        )
 }
 
 private class CountingMessagesRepository : MessagesRepository {
@@ -176,6 +231,10 @@ private class IdleMessageSession(
 
     fun end() {
         incoming.close()
+    }
+
+    fun push(text: String) {
+        incoming.trySend(text)
     }
 
     override suspend fun close() {
