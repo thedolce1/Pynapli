@@ -41,10 +41,12 @@ internal class MessagingMessageActions(
         val clientIdempotencyKey = request.clientIdempotencyKey.toClientIdempotencyKeyOrThrow()
         requireUnrestrictedSocialAction(userId)
 
-        val detail =
-            repository.getConversationDetail(userId, conversationId, limit = 1)
+        // MC-8: the members only (no message page): the guard and the sender's own DTO read this. The fan-out
+        // re-reads the members after the write (publishCreatedMessage): a leave can commit between here and the insert.
+        val conversation =
+            repository.getConversationParticipants(userId, conversationId)
                 ?: throw MessagingException("CONVERSATION_NOT_FOUND")
-        conversationGuard.requireMessagingAllowed(detail.conversation, userId)
+        conversationGuard.requireMessagingAllowed(conversation, userId)
         requireFirstMessageStillAllowed(userId, conversationId)
 
         val isFirstMessage = !repository.hasSentMessageInConversation(userId, conversationId)
@@ -65,7 +67,6 @@ internal class MessagingMessageActions(
                 safetyReason = safetyDecision.safetyReason,
                 clientIdempotencyKey = clientIdempotencyKey,
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
-        val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation
         val message =
             dtoMapper.toDto(
                 record = messageRecord,
@@ -81,7 +82,7 @@ internal class MessagingMessageActions(
             return message
         }
 
-        publishCreatedMessage(userId, conversationId, message, conversation)
+        publishCreatedMessage(userId, conversationId, message)
         return message
     }
 
@@ -109,10 +110,12 @@ internal class MessagingMessageActions(
         val clientIdempotencyKey = request.clientIdempotencyKey.toClientIdempotencyKeyOrThrow()
         requireUnrestrictedSocialAction(userId)
 
-        val detail =
-            repository.getConversationDetail(userId, conversationId, limit = 1)
+        // MC-8: the members only (no message page): the guard and the sender's own DTO read this. The fan-out
+        // re-reads the members after the write (publishCreatedMessage): a leave can commit between here and the insert.
+        val conversation =
+            repository.getConversationParticipants(userId, conversationId)
                 ?: throw MessagingException("CONVERSATION_NOT_FOUND")
-        conversationGuard.requireMessagingAllowed(detail.conversation, userId)
+        conversationGuard.requireMessagingAllowed(conversation, userId)
         requireFirstMessageStillAllowed(userId, conversationId)
 
         // RT-4 (R5): a photo as the first message passes the same first-message gates as text: the
@@ -151,7 +154,6 @@ internal class MessagingMessageActions(
                 viewOnce = request.viewOnce,
             ) ?: throw MessagingException("CONVERSATION_NOT_FOUND")
 
-        val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation
         val message = dtoMapper.toDto(record = messageRecord, viewerUserId = userId, conversation = conversation)
         // RT-4 review: a replay (a keyed retry, or the sender's own keyless retry of this photo) answers
         // with the original and publishes nothing: no delta, no push, no act toward the recipient. The
@@ -164,7 +166,7 @@ internal class MessagingMessageActions(
             safetyDecision?.let { recordHeldMessageRiskSignal(userId, message, it) }
             return message
         }
-        publishCreatedMessage(userId, conversationId, message, conversation)
+        publishCreatedMessage(userId, conversationId, message)
         return message
     }
 
@@ -174,15 +176,19 @@ internal class MessagingMessageActions(
     ): MessageDto {
         // A view-once reveal can't be undone: check the conversation is still open for this person (no
         // block, no unmatch, not hidden from them) before it is written.
-        requireMessageConversationOpen(userId, messageId)
+        val conversation = requireMessageConversationOpen(userId, messageId)
         val revealed =
             repository.recordMediaReveal(userId, messageId)
                 ?: throw MessagingException("MESSAGE_NOT_FOUND")
         // MC-VO: a view-once photo is never revealed here (the SQL writes no row for it either); its only way in
         // is the open route, so an old or modded client gets neither a URL nor a ledger row.
         if (revealed.viewOnce) throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
-        val conversation = repository.getConversationDetail(userId, revealed.conversationId, limit = 1)?.conversation
-        return dtoMapper.toDto(record = revealed, viewerUserId = userId, conversation = conversation)
+        // MC-8: the conversation the guard just loaded (a reveal changes no membership), not a second load.
+        return dtoMapper.toDto(
+            record = revealed,
+            viewerUserId = userId,
+            conversation = conversation?.takeIf { it.conversationId == revealed.conversationId },
+        )
     }
 
     /**
@@ -212,7 +218,7 @@ internal class MessagingMessageActions(
         // Blocked, unmatched or hidden: the existing refusal, as for every message action. Stricter than
         // requireMessageConversationOpen: a conversation that can't be loaded for the viewer refuses too.
         val conversation =
-            repository.getConversationDetail(userId, target.conversationId, limit = 1)?.conversation
+            repository.getConversationParticipants(userId, target.conversationId)
                 ?: throw MessagingException(VIEW_ONCE_NOT_AVAILABLE)
         conversationGuard.requireVisibleToViewer(conversation, userId, "MESSAGE_NOT_FOUND")
         if (target.openedAt != null) {
@@ -235,11 +241,15 @@ internal class MessagingMessageActions(
         }
     }
 
+    /**
+     * MC-8: the members are re-read after the claim commits (the guard's load can predate a leave); nothing is
+     * published when the conversation no longer loads for [userId].
+     */
     private suspend fun publishViewOnceOpened(
         userId: UUID,
         conversationId: UUID,
     ) {
-        val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation ?: return
+        val conversation = repository.getConversationParticipants(userId, conversationId) ?: return
         realtimePublisher.publishDelta(
             type = MessageDeltaType.CONVERSATION_UPDATED,
             conversation = conversation,
@@ -256,7 +266,9 @@ internal class MessagingMessageActions(
         val deleted =
             repository.deleteOwnMessage(userId, messageId)
                 ?: throw MessagingException("MESSAGE_NOT_FOUND")
-        repository.getConversationDetail(userId, deleted.conversationId, limit = 1)?.conversation?.let { conversation ->
+        // MC-8: the members re-read after the delete commits (members only, no message page), so a member who left
+        // since the guard's load hears nothing; nothing is published when the conversation no longer loads.
+        repository.getConversationParticipants(userId, deleted.conversationId)?.let { conversation ->
             realtimePublisher.publishDelta(
                 type = MessageDeltaType.MESSAGE_DELETED,
                 conversation = conversation,
@@ -270,24 +282,27 @@ internal class MessagingMessageActions(
 
     /**
      * A message action on a conversation that is closed for [userId] (a block, an unmatch, or hidden
-     * from them) is MESSAGE_NOT_FOUND, exactly like a message they can't see.
+     * from them) is MESSAGE_NOT_FOUND, exactly like a message they can't see. Returns the conversation it
+     * checked (members only, MC-8), or null when none loads (the action's own write then answers).
      */
     private suspend fun requireMessageConversationOpen(
         userId: UUID,
         messageId: UUID,
-    ) {
-        val conversationId = repository.findMessageConversationId(userId, messageId) ?: return
-        val conversation = repository.getConversationDetail(userId, conversationId, limit = 1)?.conversation ?: return
+    ): ConversationRecord? {
+        val conversationId = repository.findMessageConversationId(userId, messageId) ?: return null
+        val conversation = repository.getConversationParticipants(userId, conversationId) ?: return null
         conversationGuard.requireVisibleToViewer(conversation, userId, "MESSAGE_NOT_FOUND")
+        return conversation
     }
 
     private suspend fun publishCreatedMessage(
         userId: UUID,
         conversationId: UUID,
         message: MessageDto,
-        conversation: ConversationRecord?,
     ) {
-        if (conversation == null) return
+        // MC-8: the members as they are after the send committed, not the guard's earlier load: a leave or a Psync
+        // group's end that landed in between is seen here. A conversation that no longer loads publishes nothing.
+        val conversation = repository.getConversationParticipants(userId, conversationId) ?: return
         // A message in a one-to-one conversation is an act the other person sees: if they hide from the
         // sender (a bind that raced it), the pair is exempt from now on. In a group the other people's
         // view of the sender doesn't depend on the block, so nothing changes there. Before the recipients

@@ -16,10 +16,19 @@ internal suspend fun DataSource.listMessagingConversations(
 ): List<ConversationRecord> =
     withContext(Dispatchers.IO) {
         connection.use { connection ->
-            connection.listConversationIds(userId, limit, after, viewerContactToken).mapNotNull { conversationId ->
-                connection.loadConversation(userId, conversationId, viewerContactToken)
-            }
+            // MC-8 (M18): the page in a fixed number of queries, whatever its size (loadConversations).
+            val ids = connection.listConversationIds(userId, limit, after, viewerContactToken)
+            connection.loadConversations(userId, ids, viewerContactToken)
         }
+    }
+
+/** MC-8: [loadConversationParticipants] (members only) for paths that read nothing else. */
+internal suspend fun DataSource.getMessagingConversationParticipants(
+    userId: UUID,
+    conversationId: UUID,
+): ConversationRecord? =
+    withContext(Dispatchers.IO) {
+        connection.use { connection -> connection.loadConversationParticipants(userId, conversationId) }
     }
 
 internal suspend fun DataSource.getMessagingConversationDetail(

@@ -117,7 +117,7 @@ internal object GridFilterSql {
         -- "Haven't chatted" (plan G2-4, Grid only): no direct message exchanged with this viewer in the last
         -- 24 hours. Every message the viewer sent counts; one they received counts only once it is
         -- visible to them (a held message never makes a card vanish). Deleted messages never count.
-        -- One lookup on idx_direct_conversations_pair, then idx_messages_conversation_created.
+        -- One lookup on idx_direct_conversations_pair, then idx_messages_conversation_page (V197).
         AND (
             ?::boolean = false
             OR NOT EXISTS (

@@ -221,6 +221,11 @@ every change must keep.
   `activity_events` whatever `deleted_at` and `visibility_status` say, so a row the member removed keeps its
   slot. V174 `idx_activity_recipient_type_recent (recipient_user_id, event_type, occurred_at DESC, id DESC)`,
   not partial, serves it (the V11/V55 timeline indexes are partial on visible, undeleted rows).
+- A thread's pages read tombstones too, so `messages` keeps one non-partial page index, V197
+  `idx_messages_conversation_page (conversation_id, created_at DESC, id DESC)` (MC-8 P7; it replaced V5's
+  `idx_messages_conversation_created` and V7's partial `idx_messages_conversation_created_id`). V6's
+  `idx_messages_unread_lookup` (visible, undeleted) stays for unread counts, V196 `idx_messages_view_once_live` for
+  the spent view-once sweep.
 
 ### Monetization
 

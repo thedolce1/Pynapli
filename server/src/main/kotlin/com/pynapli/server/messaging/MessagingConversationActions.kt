@@ -44,7 +44,7 @@ internal class MessagingConversationActions(
         val visible = conversationGuard.filterBlockedConversations(userId, page)
         val readReceiptCache = mutableMapOf<UUID, Boolean>()
         return ConversationListResponseDto(
-            items = visible.map { dtoMapper.toDto(it, userId, readReceiptCache) },
+            items = dtoMapper.toDtos(visible, userId, readReceiptCache),
             nextCursor = nextCursor,
         )
     }
@@ -155,17 +155,16 @@ internal class MessagingConversationActions(
     ) {
         if (!featureAccess.typingIndicatorsAllowed(userId)) return
         val conversationId = conversationIdText.toMessagingUuidOrThrow()
-        val detail =
-            repository.getConversationDetail(userId, conversationId, limit = 1)
-                ?: return
-        runCatching { conversationGuard.requireMessagingAllowed(detail.conversation, userId) }.getOrElse { return }
+        // MC-8: typing reads the members only (no last message, unread count or match facts).
+        val conversation = repository.getConversationParticipants(userId, conversationId) ?: return
+        runCatching { conversationGuard.requireMessagingAllowed(conversation, userId) }.getOrElse { return }
 
         val actor =
-            detail.conversation.participants.firstOrNull { participant ->
+            conversation.participants.firstOrNull { participant ->
                 participant.userId == userId && participant.status == ConversationParticipantStatus.ACTIVE
             } ?: return
         val recipientIds =
-            detail.conversation.participants
+            conversation.participants
                 .filter { participant ->
                     participant.userId != userId &&
                         participant.status == ConversationParticipantStatus.ACTIVE &&
@@ -175,7 +174,7 @@ internal class MessagingConversationActions(
         if (recipientIds.isEmpty()) return
 
         realtimePublisher.publishTyping(
-            conversation = detail.conversation,
+            conversation = conversation,
             actor = actor,
             recipientIds = recipientIds,
             isTyping = request.isTyping,

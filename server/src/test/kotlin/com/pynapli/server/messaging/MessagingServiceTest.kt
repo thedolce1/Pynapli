@@ -206,6 +206,24 @@ class MessagingServiceTest {
         }
 
     @Test
+    fun inboxPageReadsTheViewersHideRulesOnce() =
+        runBlocking {
+            // MC-8 (M18): the hide rules (a connection and an HMAC) are read once per page, not once per row.
+            val viewerId = UUID.fromString("00000000-0000-0000-0000-000000000001")
+            val targets = (2..4).map { UUID.fromString("00000000-0000-0000-0000-00000000000$it") }
+            val visibility = CountingRules()
+            val service = MessagingService(InMemoryMessagingRepository(targets.toSet()), contactBlockVisibility = visibility)
+            for (target in targets) {
+                val detail = service.createDirectConversation(viewerId, CreateDirectConversationRequestDto(targetUserId = target.toString()))
+                service.sendMessage(viewerId, detail.conversation.conversationId, SendMessageRequestDto("Hey there"))
+            }
+            visibility.rulesReads = 0
+
+            assertEquals(3, service.listConversations(viewerId).items.size)
+            assertEquals(1, visibility.rulesReads)
+        }
+
+    @Test
     fun listConversationsReturnsThreadsWithLastMessage() =
         runBlocking {
             val viewerId = UUID.fromString("00000000-0000-0000-0000-000000000001")
@@ -2203,6 +2221,26 @@ private class HidingFrom(
         viewerUserId: UUID,
         otherUserId: UUID,
     ): Boolean = viewerUserId == this.viewerUserId && otherUserId == hiderUserId
+
+    override fun viewerToken(viewerUserId: UUID): String = viewerUserId.toString()
+}
+
+/** MC-8: nobody hides from anyone; counts the reads of the viewer's hide rules. */
+private class CountingRules : com.pynapli.server.contactblocks.ContactBlockVisibility {
+    var rulesReads = 0
+
+    override suspend fun hiddenFrom(viewerUserId: UUID): Set<UUID> = emptySet()
+
+    override suspend fun isHiddenFrom(
+        viewerUserId: UUID,
+        otherUserId: UUID,
+    ): Boolean = false
+
+    override suspend fun rulesFor(viewerUserId: UUID): com.pynapli.server.contactblocks.ContactBlockViewerRules {
+        rulesReads++
+        return com.pynapli.server.contactblocks
+            .ContactBlockViewerRules(emptySet(), emptyMap())
+    }
 
     override fun viewerToken(viewerUserId: UUID): String = viewerUserId.toString()
 }
