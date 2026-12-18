@@ -768,8 +768,13 @@ The anonymous-kind rules above apply on both platforms (`FcmMessageBuilderTest`)
 
 ### Messages
 
-- Swipe-originated chat requires a match (Pineapple Like note is the exception). Grid chat follows
-  recipient settings and risk policy.
+- Swipe-originated chat requires a match; a Pineapple Like note shows on the like in Activity and never
+  opens a chat. Grid chat follows recipient settings and risk policy.
+- **Origins (MC-7, 2026-12-17).** `ConversationDto.origin` is `grid`, `swipe` or `psync` (a P-8 couple group,
+  server-made). `CreateDirectConversationRequestDto.origin` (`POST /v1/messages/threads`, default `grid`)
+  accepts `grid` and `swipe` only; anything else, including the retired `intro_note` and `psync`, is
+  `400 INVALID_CONVERSATION_ORIGIN`. A partner invite has no origin of its own: the chat it grows keeps its
+  origin. Clients treat `origin` as an open string and render an unknown value as a plain row.
 - `DiscoverySettingsDto.gridMessagePolicy` is one of `everyone`, `verified_only` (sender
   photo-verified), `matches_only`, `no_one`; `PATCH /v1/me/discovery-settings` rejects anything else
   with `INVALID_GRID_MESSAGE_POLICY`. A refused Grid open is `403 MESSAGING_NOT_ALLOWED` for every
@@ -801,8 +806,8 @@ The anonymous-kind rules above apply on both platforms (`FcmMessageBuilderTest`)
   acted on with the existing `POST .../partner-invite` (same accepts, nothing new); `participantPartners
   [{ participantUserId, partnerDisplayName }]` names another participant's linked partner the viewer is
   already allowed to see, display only. Another open invite does not hide it. Absent once that partner
-  has had any invite to the thread, on any block among the would-be participants, and in the later of
-  a Psync together match's two conversations. Rules: [MESSAGING_SPEC.md](MESSAGING_SPEC.md) "Partner
+  has had any invite to the thread and on any block among the would-be participants (P-8 dropped the
+  old "later of a Psync together match's two conversations" rule). Rules: [MESSAGING_SPEC.md](MESSAGING_SPEC.md) "Partner
   Invite Flow".
 - `ConversationDto.newMatch` (Boolean, added 2026-11-18) is the server's per-viewer answer to "does
   this conversation belong in my new-matches rail". Clients render it and never infer it; `null` only
@@ -839,13 +844,24 @@ The anonymous-kind rules above apply on both platforms (`FcmMessageBuilderTest`)
 - Typing (`{ isTyping }`) is Select-only and silently no-ops without entitlement.
 - **Read receipts are server-masked:** a Social/Select sender sees `read` only when every active
   recipient is Social/Select eligible; Free viewers get `sent`.
+- **View-once photos (MC-VO, 2026-12-14).** `SendMediaMessageRequestDto.viewOnce` (default false; a
+  view-once photo carries no caption, else `400 VIEW_ONCE_NO_CAPTION`). `MessageDto.viewOnce` and
+  `viewOnceOpened` (viewer-relative: a recipient opened it; for the sender, every eligible recipient did). A
+  view-once photo never has a `mediaUrl`, for anyone, the sender included. `POST
+  /v1/messages/{messageId}/view-once/open` returns the image bytes (`Cache-Control: no-store`), once per
+  recipient, with a 30-second recovery re-serve; then `410 VIEW_ONCE_ALREADY_OPENED`. Not view-once,
+  deleted, the caller's own, not an eligible participant or gone: `404 VIEW_ONCE_NOT_AVAILABLE`; `429
+  RATE_LIMITED` past 120 opens an hour. `POST /v1/messages/{messageId}/reveal` refuses a view-once photo
+  (`404 VIEW_ONCE_NOT_AVAILABLE`). Rules: [MESSAGING_SPEC.md](MESSAGING_SPEC.md) "View-Once Photos".
+- **Disappearing timers are removed (MC-VO).** `PUT /v1/messages/threads/{threadId}/expiry` is gone (404),
+  and no DTO carries a message or conversation expiry any more. Stamped legacy rows drain server-side.
 - **`MessageDto.clientIdempotencyKey` (MC-6) is the sender's own:** a message carries the key its send
   used only when the viewer is its sender (send and replay answers, thread pages, the inbox
   `lastMessage`); for everyone else it is null. A client matches it against its unconfirmed sends, so a
   send whose answer was lost resolves to the delivered message instead of a "Not sent" bubble.
 - `/v1/messages/stream` emits recipient-scoped deltas. Create/delete/read/conversation-update deltas
-  trigger an HTTP refetch; typing deltas are short-lived hints with expiry. They carry ids, never a
-  message body or key.
+  trigger an HTTP refetch; typing deltas are short-lived hints (`MessageDeltaDto.expiresAt` is still sent,
+  but clients time the indicator on their own clock, MC-5 M25). They carry ids, never a message body or key.
 - Cursor, status/deliveryStatus and composer rules: [MESSAGING_SPEC.md](MESSAGING_SPEC.md).
 
 ### Media and private albums

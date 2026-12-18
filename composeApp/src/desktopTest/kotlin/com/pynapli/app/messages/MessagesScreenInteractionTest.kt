@@ -352,11 +352,42 @@ class MessagesScreenInteractionTest {
             onNodeWithTag(MessagesTestTags.row("a")).assert(!isSelected())
         }
 
-    private fun listedConversation(id: String): ConversationDto =
+    // MC-7 (P1): a row whose origin is the retired intro_note, or a value this client doesn't know, renders as a
+    // plain row with no chip instead of failing the inbox.
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun retiredOrUnknownOriginRowsRenderWithoutAChip() =
+        runComposeUiTest {
+            val repository =
+                StaticMessagesRepository(
+                    listOf(listedConversation("a", origin = "intro_note"), listedConversation("b", origin = "event_thread")),
+                )
+            val stateHolder = MessagesStateHolder(repository)
+
+            setContent {
+                PynapliTheme(themeMode = "dark") {
+                    Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
+                        MessagesScreen(viewerUserId = "viewer", onThreadSelected = {}, stateHolder = stateHolder)
+                    }
+                }
+            }
+
+            waitUntil(timeoutMillis = 5_000) { repository.listCount == 1 }
+            onNodeWithTag(MessagesTestTags.row("a")).assertExists()
+            onNodeWithTag(MessagesTestTags.row("b")).assertExists()
+            onNodeWithText("Hi from a").assertExists()
+            onNodeWithText("Hi from b").assertExists()
+            onNodeWithText("Intro").assertDoesNotExist()
+        }
+
+    private fun listedConversation(
+        id: String,
+        origin: String = "grid",
+    ): ConversationDto =
         ConversationDto(
             conversationId = id,
             kind = "direct",
-            origin = "grid",
+            origin = origin,
             participants =
                 listOf(
                     ConversationParticipantDto("viewer", "You"),

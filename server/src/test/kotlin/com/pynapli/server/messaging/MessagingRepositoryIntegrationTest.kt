@@ -170,8 +170,9 @@ class MessagingRepositoryIntegrationTest {
         }
 
     @Test
-    fun introNoteOriginIsRejectedUntilEntitlementExists() =
+    fun retiredIntroNoteOriginNeverCreatesAConversation() =
         runBlocking {
+            // MC-7 (P1): the service refuses intro_note first; the repository's own gate creates nothing for it either.
             val viewer = UUID.fromString("00000000-0000-0000-0000-000000000821")
             val target = UUID.fromString("00000000-0000-0000-0000-000000000822")
             dataSource.insertUserWithProfile(viewer, "Viewer")

@@ -36,8 +36,15 @@ class ProfileActionLabelsTest {
     @Test
     fun onlyNotableConversationOriginsGetAChip() {
         assertEquals("Match", "swipe".originLabel())
-        assertEquals("Intro", "intro_note".originLabel())
         assertEquals("Psync match", "psync".originLabel())
         assertNull("grid".originLabel())
+    }
+
+    @Test
+    fun retiredOrUnknownOriginsGetNoChip() {
+        // MC-7 (P1): the retired intro_note origin and any value a newer server sends render as a plain row.
+        assertNull("intro_note".originLabel())
+        assertNull("event".originLabel())
+        assertNull("".originLabel())
     }
 }

@@ -8,7 +8,9 @@ internal object MessagingServiceDefaults {
     const val ThreadLimit = 50
     const val TypingIndicatorTtlSeconds = 6L
 
-    val origins = setOf("grid", "swipe", "intro_note")
+    // The origins a client may open a direct conversation with. `psync` is server-made only. MC-7 (P1): the
+    // retired `intro_note` is refused here (INVALID_CONVERSATION_ORIGIN); the V164 CHECK still lists it, unused.
+    val origins = setOf("grid", "swipe")
 }
 
 internal object MessagingParticipantStatuses {

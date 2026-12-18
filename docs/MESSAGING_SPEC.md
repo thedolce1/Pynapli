@@ -1,6 +1,6 @@
 # Pynapli Messaging Spec
 
-Last updated: 2026-05-24
+Last updated: 2026-12-17
 
 ## Purpose
 
@@ -12,14 +12,18 @@ Core rule:
 
 ## Messaging Rules By Origin
 
-| Origin | Gate | Messaging |
-|---|---|---|
-| Grid/profile | Recipient settings and rate limits | Open messaging |
-| Swipe | Mutual match | Match-gated |
-| Intro Note | Paid/high-intent exception | Activity item until accepted |
-| Mutual flirt | Optional soft match | Can unlock chat if product enables it |
-| Psync together match | Target consent + both linked partners liked | One group of the couple and the target (P-8, `psync` origin) |
-| Partner invite | All required accepts | Partner joins existing chat |
+| Origin | `ConversationDto.origin` | Gate | Messaging |
+|---|---|---|---|
+| Grid | `grid` | Recipient's first-message setting, blocks, risk and rate limits | Open messaging |
+| Swipe match | `swipe` | Mutual match | Match-gated; a match opens it for both people (server-made, `MatchConversationOpener`) |
+| Psync group | `psync` | Target consent + both linked partners liked (a together match) | One group of the couple and the target (P-8), server-made only |
+| Partner invite | none of its own | The linked partner and the third party accept | The partner joins an existing chat, which becomes a group and keeps its origin |
+
+A client opens a conversation (`POST /v1/messages/threads`) with `grid` or `swipe` only; any other value is
+`INVALID_CONVERSATION_ORIGIN` (400). MC-7 (P1): the retired `intro_note` origin is gone (its open was already
+refused, as `MESSAGING_NOT_ALLOWED`); the V164 CHECK still lists it, unused. Clients treat `origin` as an open string:
+an unknown value renders as a plain inbox row with no chip, never an error. A Pineapple Like note shows on the
+like in Activity and never opens a chat.
 
 Grid first-message settings (the recipient's `grid_message_policy`, server-enforced when a Grid
 conversation is opened): everyone, verified members only (sender photo-verified, `profiles.verified_at`),
@@ -66,7 +70,6 @@ uniform `MESSAGING_NOT_ALLOWED`.
 - Match thread: created from Swipe match.
 - Partner-invited thread: one or both linked partners have joined by consent.
 - Psync couple group (P-8, founder decision F2): made only by a valid together match (below).
-- Event/Tonight thread: optional later, tied to event or Tonight context.
 
 ### Psync couple group (P-8)
 
@@ -149,12 +152,17 @@ as `ConversationDto.newMatch`; clients render it and do not infer it from origin
 - **A message ends it for both, for good.** When a message becomes visible in a matched pair's
   conversation (a text or photo message sent visible, or a held message
   released from review), both people's items are cleared in that same transaction. The clearing is
-  stored, not inferred from the messages still present, so purging expired messages never brings an
+  stored, not inferred from the messages still present, so a message purge never brings an
   item back. A held message clears only its sender's view until it is released.
 - Opening means marking read, so a match on a thread that is already open (the open-thread refresh
   marks it read) is cleared without a separate tap: a thread on screen counts as seen.
 - Blocks drop the whole conversation from the inbox, rail item included. An unmatch deletes the match,
   which ends it. Deleted, banned and hidden counterparts are handled exactly as for the conversation.
+- The rail reveals only that the two matched, which both already know. Matches made before V115 whose
+  conversation has any message are cleared for both; those without messages show as before.
+- The hint under a rail-only inbox says "Say hi" only when every rail match is still empty; with a
+  match that already has messages it says "Tap a new match to open your conversation."
+- Clients refetch the inbox after opening a rail item; WebSocket deltas stay a refetch hint.
 
 ## Unmatch (S2-1, 2026-12-01)
 
@@ -190,11 +198,6 @@ unmatch, and from older servers). `POST /v1/swipe/unmatch` (SWIPE_IMPLEMENTATION
   clients) only the named pair's match ends; in a psync group the partner of that pair always leaves,
   whoever unmatched, so T unmatching A leaves B and T talking. Matches made before P-8 keep their two 1:1s,
   and an unmatch there ends only the viewer's own.
-- The rail reveals only that the two matched, which both already know. Matches made before V115 whose
-  conversation has any message are cleared for both; those without messages show as before.
-- The hint under a rail-only inbox says "Say hi" only when every rail match is still empty; with a
-  match that already has messages it says "Tap a new match to open your conversation."
-- Clients refetch the inbox after opening a rail item; WebSocket deltas stay a refetch hint.
 
 ## Partner Invite Flow
 
@@ -382,10 +385,10 @@ Message media rules:
 
 Base states:
 
-- Sending
-- Sent
-- Delivered
-- Failed
+- Sending (client-only "Sending…" bubble, MC-6)
+- `MessageDto.deliveryStatus`: `sent` or `read` on the viewer's own messages (`read` is server-masked, below),
+  `received` on everyone else's, plus `held_for_review` (shown to the sender only) and `deleted`
+- Failed (client-only "Not sent" with Retry, MC-6)
 
 Paid states:
 
@@ -442,7 +445,7 @@ Unlinking:
 
 ## View-Once Photos
 
-MC-VO (founder decision 2026-12-13): view-once chat photos replace the disappearing-message timers. Free
+MC-VO (founder decision 2026-12-13): view-once chat photos are the only ephemeral messaging feature. Free
 for everyone: no plan gate, no counter, no upsell.
 
 - **Sending.** After picking a photo the sender can switch on "View once" (off by default). A view-once
@@ -520,12 +523,7 @@ for everyone: no plan gate, no counter, no upsell.
 
 A second camera always works, so copy only ever says "screenshots are blocked", never "can't be saved".
 
-**Legacy drain.** Disappearing-message timers ended with V195: nothing new is stamped and the
-`PUT /v1/messages/threads/{threadId}/expiry` route is gone (404). Messages already stamped with `expires_at`
-(SEC-7, V190) keep their promise: the read filter, reveal/open guard, export filter and
-`DataRetentionService.purgeExpiredMessages` stay until no row has `expires_at`, then a contract migration
-drops `expires_at` and both `message_expiry_seconds` columns. Old "Disappearing messages set to ..." system
-notices stay as history.
+**Legacy drain.** The old disappearing-message timers (removed in MC-VO, V195; the expiry route is 404) leave only already-stamped `expires_at` rows, still filtered and purged until a contract migration drops the columns (IMPLEMENTATION_AUDIT "MC-VO follow-ups"). Purges run after `PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS` (default 30; TRUST_AND_SAFETY_SPEC). Old "Disappearing messages set to …" system notices (`message_type = 'system'`) still render in the thread as history.
 
 ## Blocking And Reporting
 
@@ -600,8 +598,6 @@ Free:
 Social/Select:
 
 - Read receipts.
-- Expanded media controls.
-- Intro Notes, depending tier.
 
 Select:
 
@@ -614,8 +610,13 @@ Do not paywall:
 - Blocking/reporting.
 - Revoking album access.
 
+## Implementation Notes
+
 Current implementation note:
 
+- A counterpart whose account was deleted reads "Deleted member", and any other non-active account reads "Unavailable member" (labelled by the server in place of the display name).
+- The inbox is cursor-paged (`nextCursor`; a bad cursor is `400 INVALID_CONVERSATION_CURSOR`).
+- Deleting a message and leaving a chat both ask for confirmation first.
 - Linked-partner chat invites emit `partner_chat_invite` Activity rows for the invited partner after the messaging repository creates the invite.
 - Partner invite consent is tracked in `partner_chat_invites`: the linked partner can accept first, but remains an invited participant until the existing third party also approves.
 - If the existing third party declines, or the invited partner declines, the invited partner is removed from the thread context and a 24-hour cooldown blocks re-inviting that same partner to that same thread.
@@ -626,7 +627,7 @@ Current implementation note:
 - Typing deltas are lightweight UI hints only: `POST /v1/messages/threads/{threadId}/typing` is Select-only, emits only to active Select recipients, includes actor display metadata, and expires client-side after a short TTL.
 - Read receipt visibility is server-masked. Free viewers never see `read`; paid senders see `read` only when every active recipient participant is Social/Select eligible.
 - Connected Android Messages QA covers login -> Messages -> open thread -> send -> delete placeholder -> third-party partner approval -> invited-partner acceptance with structural screenshot/golden checks.
-- View-once photos (MC-VO, 2026-12-14): `POST /v1/messages/{messageId}/view-once/open` returns the photo's bytes once per recipient (30-second recovery re-serve, then 410), never a URL; see "View-Once Photos". It replaced the disappearing-messages timer (`PUT /v1/messages/threads/{threadId}/expiry`, 2026-06-13 to 2026-12-14, now 404). Already-stamped `expires_at` messages are still filtered from delivery and purged by `DataRetentionService` after the moderation grace (`PYNAPLI_EXPIRED_MESSAGE_GRACE_DAYS`, default 30) until the drain finishes; old timer notices (`message_type='system'`) still render.
+- View-once photos (MC-VO, 2026-12-14): `POST /v1/messages/{messageId}/view-once/open` returns the photo's bytes once per recipient (30-second recovery re-serve, then 410), never a URL; see "View-Once Photos".
 - Per-recipient media reveal (2026-06-13): a chat photo is uploaded as a one-off image asset (`intended_album_kind='message'`, never an album asset — sending a photo is not album access) via `POST /v1/messages/media/uploads`, then sent with `POST /v1/messages/threads/{threadId}/media` (`messages.media_asset_id`, V76; moderation runs before send, SEVERE refuses). The sender always sees their own photo; each recipient sees a locked "tap to reveal" placeholder until `POST /v1/messages/{messageId}/reveal` records their row in the per-recipient `message_media_reveals` ledger — only then does the listing populate the (signed/local) `mediaUrl`. A view-once photo is refused there (`VIEW_ONCE_NOT_AVAILABLE`) and never gets a `mediaUrl`: it opens through `POST /v1/messages/{messageId}/view-once/open` only. Image-only, one photo per message. Messaging stays decoupled from the media stack behind a `MessageMediaGateway` seam implemented in the media module.
 
 ### Push and realtime robustness (MC-5, 2026-12-17)
@@ -684,11 +685,10 @@ Current implementation note:
 - **Header and chrome (P3, P4, M29).** The inbox header shows no running count. The thread lost its origin strip
   ("FROM GRID", "Updated …"), and a 1:1 shows "Online" only when the other person is online: no "Active recently"
   fallback (groups already worked that way).
-- **Inbox (M16, M17, P5).** Pull-to-refresh on every inbox state (the header Refresh icon stays on wide windows
+- **Inbox (M16, M17).** Pull-to-refresh on every inbox state (the header Refresh icon stays on wide windows
   only). A failed refresh, or a failed invite accept, with chats already listed shows a dismissable error banner
   over the list. An empty inbox offers "Browse the Grid". The chat open in the two-pane layout is the selected row.
-  Rows show the other person's photo, and a group a group icon; the new-matches rail shows photos too. P5's timer
-  chip is moot: disappearing timers were removed in MC-VO.
+  Rows show the other person's photo, and a group a group icon; the new-matches rail shows photos too.
 - **Photo previews (M13).** "Photo" / "View-once photo" in the inbox preview (already done in MC-VO).
 - **Web unread.** The tab title reads "(n) Pynapli" ("(99+) Pynapli" past 99; plain "Pynapli" at zero or signed out)
   and an installed PWA shows the count as its icon badge where the Badging API exists (`unreadTabTitle`,
@@ -699,7 +699,7 @@ Current implementation note:
 
 - [x] Open grid messaging respects recipient settings (everyone, verified members only, matches only, no one; 2026-11-18).
 - [x] Swipe messaging requires mutual match.
-- [x] Intro Notes remain outside chat until accepted/matched.
+- [x] Only `grid` and `swipe` open from a client; the retired `intro_note` origin is refused and unknown origins render as plain rows (MC-7 P1; `MessagingServiceTest.createDirectConversationRefusesRetiredAndServerOnlyOrigins`, `ConversationOriginDtosTest`, `MessagesScreenInteractionTest.retiredOrUnknownOriginRowsRenderWithoutAChip`).
 - [x] Partner invite requires linked partner and third-party consent.
 - [x] Partner invite appears in invited partner Activity.
 - [x] Bring your partner: a matched conversation offers each person their own linked partner and names another participant's visible partner, server-decided, through the existing invite only (`ConversationDto.partnerOffers`; `BringPartnerOfferIntegrationTest`, `ConversationPartnerOfferTest`).
@@ -716,17 +716,17 @@ Current implementation note:
 - [x] Messages UX polish (MC-6, 2026-12-17; see "Messages UX polish (MC-6)"): optimistic sends with "Not sent" + Retry under the same key and a key per photo (M31), the composer keeps focus (M15), a long-press/right-click message menu and bottom-only auto-scroll (M30), local-clock times and day dividers (M12), no running count, origin strip or "Active recently" (P3, P4, M29), pull-to-refresh, an error banner, "Browse the Grid", the selected two-pane row and photo avatars (M16, M17), web tab-title unread and PWA badge.
 - [x] Block archives/disables thread.
 - [x] Report is separate from block.
-- [x] View-once photos: server-spent, no URL, FLAG_SECURE (MC-VO; `ViewOncePhotoIntegrationTest`). Disappearing-message timers retired (legacy drain of `expires_at` pending).
+- [x] View-once photos: server-spent, no URL, FLAG_SECURE (MC-VO; `ViewOncePhotoIntegrationTest`).
 - [x] Server owns message permissions.
 - [x] Message/conversation realtime refetches canonical HTTP state.
 - [x] A new match appears in both people's Messages straight away. (Swipe and Psync matches get-or-create the swipe-origin direct conversation (`MatchConversationOpener`, implemented by `MessagingService`) and push a `conversation_updated` delta to both, so the match shows in the new-matches rail without anyone tapping Message first. A conversation that already exists is reused; a blocked pair gets none. P-8: a Psync together match opens ONE `psync` group of the couple and the target instead, falling back to the 1:1s when a gate fails.)
 - [x] P-8 Psync couple group: V164 tables, creation in match delivery (resolution, like-back, R2), listing and one rail item per person, group-aware Unmatch (`UnmatchRequestDto.conversationId`), partner offers without the old dedupe, group id on the match response, moment, recap and Activity, client open-by-id. Tests: `PsyncGroupChatP8IntegrationTest`, `BringPartnerOfferIntegrationTest`, `PsyncSessionServiceIntegrationTest`, `ConversationStateHolderTest`.
-- [x] The server decides the new-matches rail (`ConversationDto.newMatch`, per viewer): a fresh match shows for both people until the first message, and a match that reuses an existing Grid conversation shows for each person until they open it; any visible message clears it for both, durably, so a purge of expired messages never brings it back (V115 `match_inbox_acknowledgements`; `MatchInboxRailIntegrationTest`, `NewMatchesRailTest`). Before this, the non-creator never saw an empty match conversation, and a match with an existing Grid thread never reached the rail.
+- [x] The server decides the new-matches rail (`ConversationDto.newMatch`, per viewer): a fresh match shows for both people until the first message, and a match that reuses an existing Grid conversation shows for each person until they open it; any visible message clears it for both, durably, so a message purge never brings it back (V115 `match_inbox_acknowledgements`; `MatchInboxRailIntegrationTest`, `NewMatchesRailTest`). Before this, the non-creator never saw an empty match conversation, and a match with an existing Grid thread never reached the rail.
 
 ## Do Not Implement
 
 - Do not silently add linked partners.
 - Do not auto-share albums with partners.
-- Do not let Swipe bypass match gating except capped Intro Notes.
+- Do not let Swipe bypass match gating.
 - Do not paywall safety controls.
 - Do not make deleted messages misleading for safety/moderation.
