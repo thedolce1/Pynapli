@@ -695,6 +695,27 @@ Current implementation note:
   `unreadBadgeCount`; web shell only). Unread message counts are fine to show; a people count never is. Web Push is
   post-v1.
 
+### Messages perf (MC-8, 2026-12-17)
+
+- **Inbox (M18).** A page of the inbox costs a fixed number of SQL statements whatever its size (at most 12 for
+  the rows, plus the cursor's id list and the viewer's token): `loadConversations` reads each fact (members,
+  invites, last message by LATERAL, unread by GROUP BY, sort time, match rail, matched person, Psync trio, alive,
+  unmatch and rail) once for the page's ids. The thread header and the read mark go through the same function with
+  one id. The viewer's hide rules are read once per page (`MessagingDtoMapper.toDtos`). On the client, a delta only
+  marks the inbox stale: one refetch runs 500 ms after the first delta of a burst (one more if a delta lands during
+  it); load, pull to refresh, resume and reconnect still refetch at once. Tests:
+  `MessagingPerfIntegrationTest.inboxPageQueryCountBounded`, `MessagingServiceTest.inboxPageReadsTheViewersHideRulesOnce`,
+  `MessagesRealtimeCoordinatorTest.burstDeltasCoalesceToOneFetch`.
+- **Page index (P7, V197).** One non-partial `idx_messages_conversation_page (conversation_id, created_at DESC,
+  id DESC)` serves the thread page (tombstones included), the inbox's last message and the Grid's "Haven't chatted"
+  lookup; V5's and V7's overlapping indexes are dropped, V6's unread index stays. The page cursor is a row
+  comparison, `(created_at, id) < (?, ?)`. Test: `MessagingPerfIntegrationTest.threadPageQueryWalksTheConversationPageIndex`
+  (no Seq Scan on messages, no Sort).
+- **Reloads.** Send, typing, reveal, view-once open and delete read the members once
+  (`getConversationParticipants`: the same seat, Psync-alive and invited-viewer rules, nothing else) and reuse them
+  for the guard, the sender's DTO and the fan-out; a send changes no membership. Recipients are unchanged
+  (`MessagingPerfIntegrationTest.fanOutAndTypingRecipientsLeaveOutLeftAndInvitedMembers`, `GroupFanOutIntegrationTest`).
+
 ## Implementation Checklist
 
 - [x] Open grid messaging respects recipient settings (everyone, verified members only, matches only, no one; 2026-11-18).
@@ -714,6 +735,7 @@ Current implementation note:
 - [x] Select typing indicators use recipient-scoped realtime hints.
 - [x] Push and realtime robustness (MC-5, 2026-12-17; see "Push and realtime robustness (MC-5)"): per-chat push collapse and tray entries cleared on open (M21, M22), a busy chat's trailing refetch (M23), recipient filter before the socket buffer (M24), device-clock typing expiry (M25), a long absence's gap replaced (M26), stale opens/refetches never mark read (M27), the message banner opens its chat (M28), a slow safety-net poll while the socket is up and the fast one while it is down (P6), a 4-hour Android message TTL with one kind-neutral "New notifications" entry when FCM drops pushes, sign-out clears every notification the app posted.
 - [x] Messages UX polish (MC-6, 2026-12-17; see "Messages UX polish (MC-6)"): optimistic sends with "Not sent" + Retry under the same key and a key per photo (M31), the composer keeps focus (M15), a long-press/right-click message menu and bottom-only auto-scroll (M30), local-clock times and day dividers (M12), no running count, origin strip or "Active recently" (P3, P4, M29), pull-to-refresh, an error banner, "Browse the Grid", the selected two-pane row and photo avatars (M16, M17), web tab-title unread and PWA badge.
+- [x] Messages perf (MC-8, 2026-12-17; see "Messages perf (MC-8)"): the inbox in a fixed number of queries and one refetch per delta burst (M18), one non-partial page index (P7, V197), the send/typing/reveal reloads folded.
 - [x] Block archives/disables thread.
 - [x] Report is separate from block.
 - [x] View-once photos: server-spent, no URL, FLAG_SECURE (MC-VO; `ViewOncePhotoIntegrationTest`).
