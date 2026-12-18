@@ -438,7 +438,7 @@ internal const val PARTNER_MANAGES_PLAN_LINE = "Your partner manages your plan."
 internal const val PARTNER_COVERS_OWN_SUBSCRIPTION_LINE = "Your partner's plan already covers you. You can cancel your own in Google Play."
 internal const val INCLUDED_PLAN_OWN_SUBSCRIPTION_LINE = "Your own subscription is separate. You can cancel it in Google Play."
 internal const val PAYMENT_ISSUE_LINE = "There's a problem with your payment. Fix it in Google Play."
-internal const val OWN_SUBSCRIPTION_PENDING_LINE = "Your subscription isn't active right now. Check it in Google Play."
+internal const val OWN_SUBSCRIPTION_PENDING_LINE = "Your subscription isn't active yet, or is paused. Check it in Google Play."
 internal const val PURCHASE_CONFIRMING_LINE = "We're confirming your purchase. This can take a few minutes."
 
 internal object StoreTestTags {

@@ -155,7 +155,7 @@ class AndroidPlayBillingPurchaseGateway(
         return if (existing) {
             billingFailure(
                 "BILLING_SUBSCRIPTION_EXISTS",
-                "This Google Play account already has a Pynapli subscription. Manage it in Google Play.",
+                "This Google Play account already has a Pynapli subscription. Tap Restore, or manage it in Google Play.",
             )
         } else {
             null

@@ -58,26 +58,30 @@ class OwnSubscriptionInventoryIntegrationTest {
         runBlocking<Unit> {
             val member = user()
             val now = clock.instant()
-            val applier = PlayStoreSubscriptionPurchaseApplier(repository = repository, invalidateEntitlement = {})
             // Google puts a held plan's expiry in the past.
-            applier.applyVerifiedPurchase(
-                userId = member,
-                tier = SubscriptionTier.SOCIAL,
-                purchase =
-                    VerifiedPlayStoreSubscriptionPurchase(
-                        productId = SubscriptionProductId.PLAY_SOCIAL_MONTHLY,
-                        purchaseToken = "held-${UUID.randomUUID()}",
-                        latestOrderId = "GPA.held",
-                        subscriptionState = "SUBSCRIPTION_STATE_ON_HOLD",
-                        acknowledgementState = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
-                        currentPeriodStart = now.minus(Duration.ofDays(35)),
-                        currentPeriodEnd = now.minus(Duration.ofDays(5)),
-                    ),
-                verifiedAt = now,
-            )
+            applyPlayState(member, "SUBSCRIPTION_STATE_ON_HOLD", periodEnd = now.minus(Duration.ofDays(5)))
 
             assertEquals(SubscriptionTier.FREE, service.getEntitlement(member).tier)
             assertEquals(OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.PAYMENT_ISSUE), service.getInventory(member).ownSubscription)
+        }
+
+    @Test
+    fun aPausedPlaySubscriptionPastItsExpiryIsStillPending() =
+        runBlocking<Unit> {
+            val member = user()
+            applyPlayState(member, "SUBSCRIPTION_STATE_PAUSED", periodEnd = clock.instant().minus(Duration.ofDays(5)))
+
+            assertEquals(SubscriptionTier.FREE, service.getEntitlement(member).tier)
+            assertEquals(OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.PENDING), service.getInventory(member).ownSubscription)
+        }
+
+    @Test
+    fun aCancelledPendingPurchaseIsOverWhateverItsDates() =
+        runBlocking<Unit> {
+            val member = user()
+            applyPlayState(member, "SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED", periodEnd = clock.instant().plus(Duration.ofDays(25)))
+
+            assertNull(service.getInventory(member).ownSubscription)
         }
 
     @Test
@@ -151,6 +155,29 @@ class OwnSubscriptionInventoryIntegrationTest {
             assertNull(service.getInventory(member).ownSubscription)
             assertNull(service.getInventory(devOnly).ownSubscription)
         }
+
+    private suspend fun applyPlayState(
+        userId: UUID,
+        subscriptionState: String,
+        periodEnd: Instant,
+    ) {
+        val now = clock.instant()
+        PlayStoreSubscriptionPurchaseApplier(repository = repository, invalidateEntitlement = {}).applyVerifiedPurchase(
+            userId = userId,
+            tier = SubscriptionTier.SOCIAL,
+            purchase =
+                VerifiedPlayStoreSubscriptionPurchase(
+                    productId = SubscriptionProductId.PLAY_SOCIAL_MONTHLY,
+                    purchaseToken = "play-${UUID.randomUUID()}",
+                    latestOrderId = "GPA.test",
+                    subscriptionState = subscriptionState,
+                    acknowledgementState = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+                    currentPeriodStart = periodEnd.minus(Duration.ofDays(30)),
+                    currentPeriodEnd = periodEnd,
+                ),
+            verifiedAt = now,
+        )
+    }
 
     private fun user(): UUID {
         val id = UUID.randomUUID()

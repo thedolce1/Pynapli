@@ -204,7 +204,7 @@ private fun StoreScreenContent(
                     }
 
                     // SUB-0: no in-app switch yet (Social and Select are separate store products).
-                    if (purchasesAvailable && state.hasOwnSubscription) {
+                    if (state.showsSwitchPlansNote(purchasesAvailable)) {
                         item(key = "switch-plans-note") {
                             Text(
                                 text = SWITCH_PLANS_LINE,

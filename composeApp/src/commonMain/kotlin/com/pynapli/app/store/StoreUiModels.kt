@@ -46,6 +46,9 @@ data class StoreUiState(
     val hasOwnSubscription: Boolean
         get() = ownSubscription != null || (hasPaidPlan && entitlement?.source == EntitlementSource.OWN_SUBSCRIPTION)
 
+    // SUB-0: the plan the viewer is on is their own subscription: they get the switch-plans note.
+    val isOnOwnPaidPlan: Boolean get() = hasPaidPlan && entitlement?.source == EntitlementSource.OWN_SUBSCRIPTION
+
     // SUB-0: a new tier checkout would start a second, parallel subscription (charged twice), so it is
     // refused from every surface; changing plan is the platform's job.
     val tierPurchaseBlocked: Boolean get() = hasPaidPlan || ownSubscription != null || subscriptionPurchasePending
