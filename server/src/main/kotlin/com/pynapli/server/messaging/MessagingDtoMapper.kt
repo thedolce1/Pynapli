@@ -146,6 +146,10 @@ internal class MessagingDtoMapper(
         val isSender = record.senderUserId == viewerUserId
         // The sender always sees their own photo; recipients only after a consent-tap reveal.
         val revealed = !viewOnce && (record.mediaRevealedByViewer || isSender)
+        // Slice 3: once the private renditions exist, the original is the sender's only; a recipient gets the 1080 px
+        // copy (and, like the sender, the 480 px copy for the bubble). Until then the original, as before.
+        val shownAssetId = mediaAssetId?.takeIf { revealed }
+        val renditions = shownAssetId != null && record.mediaRenditionsReady
         return MessageDto(
             messageId = record.messageId.toString(),
             conversationId = record.conversationId.toString(),
@@ -167,7 +171,11 @@ internal class MessagingDtoMapper(
             mediaWidth = record.mediaWidth?.takeIf { mediaAssetId != null },
             mediaHeight = record.mediaHeight?.takeIf { mediaAssetId != null },
             mediaRevealed = revealed,
-            mediaUrl = mediaAssetId?.takeIf { revealed }?.let { messageMediaGateway?.contentUrl(it) },
+            mediaUrl =
+                shownAssetId?.let {
+                    if (renditions && !isSender) messageMediaGateway?.privateViewUrl(it) else messageMediaGateway?.contentUrl(it)
+                },
+            mediaThumbnailUrl = shownAssetId?.takeIf { renditions }?.let { messageMediaGateway?.privateThumbnailUrl(it) },
             viewOnce = viewOnce,
             // Viewer-relative: the sender sees "every recipient opened"; a recipient sees their own open.
             viewOnceOpened = viewOnce && (if (isSender) record.viewOnceAllOpened else record.mediaRevealedByViewer),

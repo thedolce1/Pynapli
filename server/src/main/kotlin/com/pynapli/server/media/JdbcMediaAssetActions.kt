@@ -47,7 +47,8 @@ internal suspend fun DataSource.createMediaAsset(
                               processing_status,
                               created_at,
                               updated_at,
-                              deleted_at
+                              deleted_at,
+                              private_renditions_ready_at
                     """.trimIndent(),
                 ).use { statement ->
                     statement.setObject(1, assetIdFactory())
@@ -95,7 +96,8 @@ internal suspend fun DataSource.findMessageMediaAsset(
                            processing_status,
                            created_at,
                            updated_at,
-                           deleted_at
+                           deleted_at,
+                           private_renditions_ready_at
                     FROM media_assets
                     WHERE id = ?
                       AND owner_user_id = ?
@@ -133,7 +135,8 @@ internal suspend fun DataSource.findStoredMessageMediaAsset(mediaAssetId: UUID):
                            processing_status,
                            created_at,
                            updated_at,
-                           deleted_at
+                           deleted_at,
+                           private_renditions_ready_at
                     FROM media_assets
                     WHERE id = ?
                       AND intended_album_kind = 'message'
@@ -180,7 +183,8 @@ internal suspend fun DataSource.softDeleteMediaAsset(
                                       processing_status,
                                       created_at,
                                       updated_at,
-                                      deleted_at
+                                      deleted_at,
+                                      private_renditions_ready_at
                             """.trimIndent(),
                         ).use { statement ->
                             statement.setObject(1, mediaAssetId)

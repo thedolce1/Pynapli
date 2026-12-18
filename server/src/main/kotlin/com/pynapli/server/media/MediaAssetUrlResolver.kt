@@ -20,6 +20,17 @@ interface MediaAssetUrlResolver {
      * and only for assets whose card was ready and eligible. Null where a resolver has no card route.
      */
     fun cardContentUrl(mediaAssetId: UUID): String? = null
+
+    /**
+     * Slice 3: the 480 px private rendition ([mediaPrivateThumbnailObjectKey]) of a private album or chat
+     * photo, for its grid tile and chat bubble. A PRIVATE object: always a direct short-lived signed URL,
+     * never the CDN ([CdnMediaAssetUrlResolver] must not override it). Callers issue it only where they
+     * already decided the viewer may see the photo, and only when its renditions are ready.
+     */
+    fun privateThumbnailContentUrl(mediaAssetId: UUID): String? = null
+
+    /** Slice 3: the 1080 px private rendition ([mediaPrivateViewObjectKey]); same rules as [privateThumbnailContentUrl]. */
+    fun privateViewContentUrl(mediaAssetId: UUID): String? = null
 }
 
 class LocalMediaAssetUrlResolver(
@@ -62,6 +73,16 @@ class LocalMediaAssetUrlResolver(
         val base = (requestMediaBaseUrl.get() ?: fallbackBaseUrl).trimEnd('/')
         return finish("$base/v1/media/uploads/local/$mediaAssetId/card", mediaAssetId, LocalMediaUrlSigner.RENDITION_CARD)
     }
+
+    override fun privateThumbnailContentUrl(mediaAssetId: UUID): String {
+        val base = (requestMediaBaseUrl.get() ?: fallbackBaseUrl).trimEnd('/')
+        return finish("$base/v1/media/uploads/local/$mediaAssetId/private-thumb", mediaAssetId, LocalMediaUrlSigner.RENDITION_PRIVATE_THUMB)
+    }
+
+    override fun privateViewContentUrl(mediaAssetId: UUID): String {
+        val base = (requestMediaBaseUrl.get() ?: fallbackBaseUrl).trimEnd('/')
+        return finish("$base/v1/media/uploads/local/$mediaAssetId/private-view", mediaAssetId, LocalMediaUrlSigner.RENDITION_PRIVATE_VIEW)
+    }
 }
 
 /**
@@ -93,21 +114,21 @@ class GcsV4MediaAssetUrlResolver(
                 ttl = ttl,
             ).url
 
-    override fun cardContentUrl(mediaAssetId: UUID): String =
-        signedUrlFactory
-            .sign(
-                method = "GET",
-                bucket = storageBucket,
-                objectKey = mediaCardObjectKey(mediaAssetId),
-                ttl = ttl,
-            ).url
+    override fun cardContentUrl(mediaAssetId: UUID): String = signedGet(mediaCardObjectKey(mediaAssetId))
+
+    override fun privateThumbnailContentUrl(mediaAssetId: UUID): String = signedGet(mediaPrivateThumbnailObjectKey(mediaAssetId))
+
+    override fun privateViewContentUrl(mediaAssetId: UUID): String = signedGet(mediaPrivateViewObjectKey(mediaAssetId))
+
+    private fun signedGet(objectKey: String): String = signedUrlFactory.sign(method = "GET", bucket = storageBucket, objectKey = objectKey, ttl = ttl).url
 }
 
 /**
  * Production download resolver for `PYNAPLI_MEDIA_DELIVERY_PROVIDER=cdn`: the Grid thumbnail and the
  * card rendition, and nothing else, are served at `{cdnBaseUrl}/{objectKey}` with a short-lived Cloud
  * CDN signed URL (see [CdnSignedUrlFactory]). Everything else, originals of every kind included,
- * delegates to [direct] (a GCS V4 signed URL), and so does any method the interface gains later.
+ * delegates to [direct] (a GCS V4 signed URL), and so does any method the interface gains later: the
+ * private album / chat photo renditions (slice 3) included, which must never be overridden here.
  *
  * Why so narrow: Cloud CDN caches the response to any validly signed request whatever the object's
  * `Cache-Control` says (even `private, no-store`), so a CDN-signed private object (an original, a

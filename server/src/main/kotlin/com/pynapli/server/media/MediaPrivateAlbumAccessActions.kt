@@ -33,7 +33,7 @@ internal class MediaPrivateAlbumAccessActions(
         val (album, items) = result
         return MediaAlbumItemsResponseDto(
             album = album.toDto(),
-            items = items.map { item -> item.toDto(mediaAssetUrlResolver) },
+            items = items.map { item -> item.toDto(mediaAssetUrlResolver, viewerUserId) },
         )
     }
 

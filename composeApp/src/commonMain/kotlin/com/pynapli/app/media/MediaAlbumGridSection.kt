@@ -298,7 +298,7 @@ private fun MediaTile(
     ) {
         if (item.isOwnerVisibleImage) {
             AsyncImage(
-                model = item.mediaUrl,
+                model = item.tileUrl,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

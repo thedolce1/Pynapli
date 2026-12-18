@@ -31,6 +31,15 @@ interface MessageMediaGateway {
     fun contentUrl(mediaAssetId: UUID): String?
 
     /**
+     * Slice 3: the 1080 px copy of a chat photo whose private renditions are ready, for a recipient the caller
+     * already allowed to see it (never the sender's original). Never for a view-once photo. Null without a route.
+     */
+    fun privateViewUrl(mediaAssetId: UUID): String? = null
+
+    /** Slice 3: the 480 px copy for the chat bubble; same rules as [privateViewUrl]. */
+    fun privateThumbnailUrl(mediaAssetId: UUID): String? = null
+
+    /**
      * MC-VO: the stored bytes of a sent chat photo, read server-side for the view-once open route (no URL is
      * ever signed for it). The caller has already authorised the read. Null when the bytes are gone or there is
      * no object store (and in test fakes by default). Never logs the bytes or a URL.

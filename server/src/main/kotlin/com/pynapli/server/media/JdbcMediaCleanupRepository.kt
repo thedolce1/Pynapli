@@ -18,6 +18,8 @@ import javax.sql.DataSource
  *    their retention, which includes every asset of a deleted account), least-recently-attempted first.
  * 2. Delete each row's objects (the served key and any staged upload) through [objectDeleter].
  *    Thumbnail/card objects are retired by the thumbnail reconciler first (the variant markers below).
+ *    Slice 3: a private album or chat photo also loses both private renditions here, always attempted
+ *    (whether or not they were marked ready: a verify-time write can fail after one object landed).
  * 3. Only when every object is gone: delete the row, or, while a message still references it
  *    (messages.media_asset_id has no ON DELETE action, V76), keep the row and stamp
  *    `storage_purged_at` so it is never attempted again. A failed delete stamps
@@ -87,7 +89,13 @@ class JdbcMediaCleanupRepository(
         // the signed PUT for uploads/{id} stays valid for its TTL, so a re-PUT can recreate the raw
         // original (EXIF/GPS) with nothing pointing at it. The uploads/ lifecycle rule is the backstop.
         val stagedKey = if (row.contentCheckRequired) mediaUploadObjectKey(row.id) else null
-        val keys = listOfNotNull(row.storageObjectKey, row.uploadObjectKey, stagedKey).distinct()
+        val renditionKeys =
+            if (row.intendedAlbumKind in MediaPrivateRenditions.ALBUM_KINDS) {
+                listOf(mediaPrivateThumbnailObjectKey(row.id), mediaPrivateViewObjectKey(row.id))
+            } else {
+                emptyList()
+            }
+        val keys = (listOfNotNull(row.storageObjectKey, row.uploadObjectKey, stagedKey) + renditionKeys).distinct()
         // Every key attempted every time (a missing object deletes as "gone").
         var allGone = true
         for (key in keys) {
@@ -149,6 +157,7 @@ class JdbcMediaCleanupRepository(
                                 uploadObjectKey = rs.getString("upload_object_key"),
                                 storagePurged = rs.getTimestamp("storage_purged_at") != null,
                                 contentCheckRequired = rs.getBoolean("content_check_required"),
+                                intendedAlbumKind = rs.getString("intended_album_kind"),
                             ),
                         )
                     }
@@ -197,6 +206,7 @@ class JdbcMediaCleanupRepository(
         val uploadObjectKey: String?,
         val storagePurged: Boolean,
         val contentCheckRequired: Boolean,
+        val intendedAlbumKind: String? = null,
     )
 
     companion object {
@@ -226,7 +236,8 @@ class JdbcMediaCleanupRepository(
                    a.storage_object_key,
                    a.upload_object_key,
                    a.storage_purged_at,
-                   a.content_check_required
+                   a.content_check_required,
+                   a.intended_album_kind
             FROM media_assets a
             WHERE (
                     (a.processing_status = 'pending_upload' AND a.deleted_at IS NULL AND a.created_at < ?)

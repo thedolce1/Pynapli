@@ -52,6 +52,18 @@ interface MediaObjectStore {
         bytes: ByteArray,
         contentType: String,
     )
+
+    /**
+     * Slice 3: writes a server-made private rendition ([mediaPrivateThumbnailObjectKey],
+     * [mediaPrivateViewObjectKey]) as a JPEG. No create-only precondition: a retried render overwrites
+     * its own earlier attempt of the same recipe. Throws [IOException] on failure.
+     */
+    suspend fun writeDerived(
+        storageBucket: String,
+        objectKey: String,
+        mediaAssetId: UUID,
+        bytes: ByteArray,
+    )
 }
 
 class MediaObjectTooLargeException : IOException("media object too large")
@@ -143,13 +155,41 @@ class GcsMediaObjectStore(
         bytes: ByteArray,
         contentType: String,
     ) {
+        // Content-Type is signed, so the clean copy is always stored as what it is. Create-only
+        // (signed precondition): a concurrent or stale check gets 412 instead of replacing a clean
+        // copy that may already be approved. Cache-Control is signed and stored as object metadata
+        // (MediaCachePolicy: always private for the served original at media/{id}).
+        val status = signedPut(storageBucket, objectKey, bytes, contentType, createOnly = true)
+        if (status == 412) throw MediaObjectAlreadyExistsException()
+        if (status !in 200..299) throw IOException("clean copy write returned HTTP $status")
+    }
+
+    override suspend fun writeDerived(
+        storageBucket: String,
+        objectKey: String,
+        mediaAssetId: UUID,
+        bytes: ByteArray,
+    ) {
+        // Same signed Content-Type and Cache-Control (private, no-store for these keys); no precondition.
+        val status = signedPut(storageBucket, objectKey, bytes, MediaPrivateRenditions.CONTENT_TYPE, createOnly = false)
+        if (status !in 200..299) throw IOException("private rendition write returned HTTP $status")
+    }
+
+    private suspend fun signedPut(
+        storageBucket: String,
+        objectKey: String,
+        bytes: ByteArray,
+        contentType: String,
+        createOnly: Boolean,
+    ): Int =
         withContext(Dispatchers.IO) {
-            // Content-Type is signed, so the clean copy is always stored as what it is. Create-only
-            // (signed precondition): a concurrent or stale check gets 412 instead of replacing a clean
-            // copy that may already be approved. Cache-Control is signed and stored as object metadata
-            // (MediaCachePolicy: always private for the served original at media/{id}).
             val cacheControl = MediaCachePolicy.forObjectKey(objectKey)
-            val signedHeaders = mapOf("content-type" to contentType, GCS_IF_GENERATION_MATCH_HEADER to "0", "cache-control" to cacheControl)
+            val signedHeaders =
+                buildMap {
+                    put("content-type", contentType)
+                    if (createOnly) put(GCS_IF_GENERATION_MATCH_HEADER, "0")
+                    put("cache-control", cacheControl)
+                }
             val signed =
                 signedUrlFactory.sign(
                     method = "PUT",
@@ -164,15 +204,12 @@ class GcsMediaObjectStore(
                     .uri(URI.create(signed.url))
                     .timeout(requestTimeout)
                     .header("Content-Type", contentType)
-                    .header(GCS_IF_GENERATION_MATCH_HEADER, "0")
+                    .apply { if (createOnly) header(GCS_IF_GENERATION_MATCH_HEADER, "0") }
                     .header("Cache-Control", cacheControl)
                     .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
                     .build()
-            val status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
-            if (status == 412) throw MediaObjectAlreadyExistsException()
-            if (status !in 200..299) throw IOException("clean copy write returned HTTP $status")
+            httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()
         }
-    }
 }
 
 /**
@@ -193,10 +230,13 @@ class LocalMediaObjectStore(
         withContext(Dispatchers.IO) {
             // Size first (no byte read for an oversized file), then a read that stops at maxBytes + 1
             // whatever the file holds by then.
+            val rendition = localPrivateRendition(objectKey, mediaAssetId)
             if (objectKey == mediaUploadObjectKey(mediaAssetId)) {
                 val size = storage.stagedSize(mediaAssetId) ?: throw MediaObjectMissingException()
                 if (size > maxBytes) throw MediaObjectTooLargeException()
                 storage.loadStagedBounded(mediaAssetId, maxBytes)
+            } else if (rendition != null) {
+                storage.loadPrivateRenditionBounded(mediaAssetId, rendition, maxBytes)
             } else {
                 val size = storage.servedSize(mediaAssetId) ?: throw MediaObjectMissingException()
                 if (size > maxBytes) throw MediaObjectTooLargeException()
@@ -229,4 +269,25 @@ class LocalMediaObjectStore(
             }
         }
     }
+
+    override suspend fun writeDerived(
+        storageBucket: String,
+        objectKey: String,
+        mediaAssetId: UUID,
+        bytes: ByteArray,
+    ) {
+        val rendition = localPrivateRendition(objectKey, mediaAssetId) ?: throw IOException("not a private rendition key")
+        withContext(Dispatchers.IO) { storage.savePrivateRendition(mediaAssetId, rendition, bytes) }
+    }
 }
+
+/** The local file a private rendition key maps to, or null for any other key. */
+internal fun localPrivateRendition(
+    objectKey: String,
+    mediaAssetId: UUID,
+): LocalPrivateRendition? =
+    when (objectKey) {
+        mediaPrivateThumbnailObjectKey(mediaAssetId) -> LocalPrivateRendition.THUMB
+        mediaPrivateViewObjectKey(mediaAssetId) -> LocalPrivateRendition.VIEW
+        else -> null
+    }

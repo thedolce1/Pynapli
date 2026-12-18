@@ -78,6 +78,20 @@ class CdnMediaAssetUrlResolverTest {
     }
 
     @Test
+    fun privateAlbumAndChatRenditionsStayDirectGcsUrlsUnderCdnDelivery() {
+        // Slice 3: not overridden by the CDN resolver, so exactly what the direct resolver signs.
+        val thumb = resolver.privateThumbnailContentUrl(id)!!
+        val view = resolver.privateViewContentUrl(id)!!
+
+        assertEquals(direct.privateThumbnailContentUrl(id), thumb)
+        assertEquals(direct.privateViewContentUrl(id), view)
+        assertTrue(thumb.startsWith("https://storage.googleapis.com/pynapli-prod-media/media/$id/v1-private-thumb-480.jpg?"), thumb)
+        assertTrue(view.startsWith("https://storage.googleapis.com/pynapli-prod-media/media/$id/v1-private-1080.jpg?"), view)
+        listOf(thumb, view).forEach { assertTrue("media.pynapli.com" !in it, it) }
+        assertFailsWith<IllegalArgumentException> { resolver.cdnSign(mediaPrivateViewObjectKey(id)) }
+    }
+
+    @Test
     fun noPrivateKeyCanBeCdnSigned() {
         listOf("media/$id", "uploads/$id", "media/$id/v1-private-thumb-480.jpg", "media/$id/v1-thumb-480.jpg/../x").forEach { key ->
             assertFailsWith<IllegalArgumentException>(key) { resolver.cdnSign(key) }

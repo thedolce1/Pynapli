@@ -1201,6 +1201,35 @@ on a device only because the server once gave that viewer a URL, and the key fet
 itself. Clients never build keys. Web (Wasm) has Coil's memory cache but relies on the browser's HTTP
 cache for disk, which is URL-keyed, so on web the gain is the in-session memory cache.
 
+### Cache headers, Cloud CDN and private copies (media delivery, 2026-12-18)
+
+- **Stored `Cache-Control`** (`media/MediaCachePolicy.kt`, decided from the object key alone and
+  signed on every GCS PUT): `media/{id}/v1-thumb-480.jpg` and `media/{id}/v1-card-1080.jpg` are
+  `public, max-age=2592000, immutable`; every other object (originals of every album kind, private
+  album and chat photos and their copies, selfies, videos, anything unrecognised) is
+  `private, no-store`. Existing objects: `scripts/gcs-media-cache-backfill.ps1` (dry run by default).
+  API responses and local dev routes keep `no-store`.
+- **Cloud CDN** (`PYNAPLI_MEDIA_DELIVERY_PROVIDER=cdn`, host `media.pynapli.com`; default
+  `signed_gcs`, which is also the one-setting rollback): Cloud CDN caches the response to any validly
+  signed request whatever its `Cache-Control` says, so only the thumbnail and card are ever CDN-signed
+  (`CdnMediaAssetUrlResolver` refuses any other key). Originals, private album and chat photos and
+  selfies always get a direct 15-minute GCS V4 signed URL. A removed photo stops being reachable within
+  ~15 minutes (link lifetime; the edge checks the signature on every hit), no purge call. Setup,
+  costs, rollback: `infra/cdn/README.md`; staging check: `scripts/media-cdn-smoke.ps1`.
+- **Public surfaces on renditions:** match celebration, Playing Tonight rows/minis/map, profile-link
+  rows and conversation avatars load the thumbnail through `MediaImageSet` like the Grid. Admin and
+  selfie review keep the original.
+- **Private copies** (`MediaPrivateRenditions`): every private album and chat image gets
+  `v1-private-thumb-480` and `v1-private-1080` (`media/{id}/v1-private-*.jpg`, `private, no-store`,
+  EXIF stripped), made from the same decode as the clean copy at upload/send (best effort), with a
+  resumable backfill (`MediaPrivateRenditionWorker`, 20 per 30 s, three attempts; V198). The purge
+  deletes both with the original; the public sweep never touches them. The original is owner-only once
+  the 1080 copy is ready: a granted viewer or chat recipient gets the 1080 copy as `contentUrl` /
+  `mediaUrl` and the 480 copy as `thumbnailUrl` / `mediaThumbnailUrl`, issued only where the original
+  was allowed before (fallback: the original while copies aren't ready). The private album grid loads
+  the 480 copy, the 240 dp chat bubble the 1080 copy, all through `PrivateImageCache` (no disk cache).
+  View-once opens serve the 1080 copy's bytes.
+
 ## Page size per plan (G2-2)
 
 The live Grid asks for `limit = 120` (`GridFilters.MAX_FEED_PAGE_REQUEST`); the server clamps to the

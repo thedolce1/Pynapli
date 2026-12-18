@@ -37,7 +37,7 @@ class ApiPublicProfileRepository(
         apiClient.listUserPrivateAlbum(userId).map { value ->
             value.items.map { item ->
                 // The server signs a URL only after its grant check (SEC-3): never build one here.
-                item.toPrivateAlbumUi(mediaUrl = item.mediaAsset.contentUrl)
+                item.toPrivateAlbumUi(mediaUrl = item.mediaAsset.contentUrl, thumbnailUrl = item.mediaAsset.thumbnailUrl)
             }
         }
 
@@ -72,7 +72,10 @@ class ApiPublicProfileRepository(
         )
 }
 
-private fun MediaAlbumItemDto.toPrivateAlbumUi(mediaUrl: String? = null): MediaAlbumItemUi =
+internal fun MediaAlbumItemDto.toPrivateAlbumUi(
+    mediaUrl: String? = null,
+    thumbnailUrl: String? = null,
+): MediaAlbumItemUi =
     MediaAlbumItemUi(
         mediaAssetId = mediaAsset.mediaAssetId,
         albumId = albumId,
@@ -84,4 +87,5 @@ private fun MediaAlbumItemDto.toPrivateAlbumUi(mediaUrl: String? = null): MediaA
         sortOrder = sortOrder,
         createdAt = addedAt,
         mediaUrl = mediaUrl,
+        thumbnailUrl = thumbnailUrl,
     )

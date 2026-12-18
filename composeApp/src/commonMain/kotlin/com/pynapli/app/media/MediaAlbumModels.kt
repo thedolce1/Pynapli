@@ -95,8 +95,15 @@ data class MediaAlbumItemUi(
     val sortOrder: Int,
     val createdAt: String,
     val mediaUrl: String? = null,
+    // Private album photos: the server's 480 px copy for the grid tile (null until it exists, and for
+    // profile photos). Tiles load `thumbnailUrl ?: mediaUrl`; full-size surfaces load [mediaUrl].
+    val thumbnailUrl: String? = null,
     val uploadUrl: String? = null,
 ) {
+    /** What a grid tile loads: the 480 px copy when the server made one, else the full-size URL. */
+    val tileUrl: String?
+        get() = thumbnailUrl ?: mediaUrl
+
     /** Upload never finished (or processing failed); the bytes never became a visible photo. */
     val isUploadFailed: Boolean
         get() = processingStatus in failedProcessingStatuses

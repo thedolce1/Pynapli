@@ -33,6 +33,7 @@ class ApiMediaAlbumsRepository(
             // Only the server-signed URL (GCS/CDN, or the signed local route). SEC-3: no client-built
             // fallback; an unsigned URL is refused by every media route.
             mediaUrl = mediaAsset.contentUrl,
+            thumbnailUrl = mediaAsset.thumbnailUrl,
         )
 
     override suspend fun uploadMedia(
@@ -70,6 +71,7 @@ class ApiMediaAlbumsRepository(
                 value.toUi(
                     kind = kind,
                     mediaUrl = value.mediaAsset.contentUrl,
+                    thumbnailUrl = value.mediaAsset.thumbnailUrl,
                 )
             }
     }

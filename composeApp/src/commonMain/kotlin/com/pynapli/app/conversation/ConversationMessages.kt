@@ -348,7 +348,9 @@ private fun MessageMedia(
     ) {
         if (url != null) {
             AsyncImage(
-                // SEC-3: a chat photo is never written to the disk cache.
+                // SEC-3: a chat photo is never written to the disk cache. The bubble is 240 dp (~720 px
+                // at 3x) and the only place a chat photo is shown, so it loads mediaUrl: the server's
+                // 1080 px copy for a recipient, not the 480 px one (visibly soft at this size).
                 model =
                     com.pynapli.app.media
                         .rememberPrivateImageModel(url),

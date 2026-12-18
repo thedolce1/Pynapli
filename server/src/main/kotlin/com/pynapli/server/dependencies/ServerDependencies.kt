@@ -138,6 +138,7 @@ class ServerDependencies(
     val mediaCleanupWorker: MediaCleanupWorker?,
     val mediaThumbnailWorker: com.pynapli.server.media.MediaThumbnailWorker? = null,
     val mediaThumbnailScheduler: com.pynapli.server.media.MediaThumbnailScheduler? = null,
+    val mediaPrivateRenditionWorker: com.pynapli.server.media.MediaPrivateRenditionWorker? = null,
     val accountDataExportWorker: AccountDataExportWorker?,
     val notificationService: NotificationService,
     val notificationDispatchWorker: NotificationDispatchWorker?,
@@ -219,6 +220,7 @@ class ServerDependencies(
         runCatching { mediaCleanupWorker?.close() }
         runCatching { mediaThumbnailWorker?.close() }
         runCatching { mediaThumbnailScheduler?.close() }
+        runCatching { mediaPrivateRenditionWorker?.close() }
         runCatching { photoVerificationRetentionWorker?.close() }
         runCatching { metInPersonBadgeWorker.close() }
         runCatching { accountDataExportWorker?.close() }
@@ -705,6 +707,7 @@ class ServerDependencies(
                 mediaCleanupWorker = mediaCleanupWorker,
                 mediaThumbnailWorker = media.thumbnailWorker,
                 mediaThumbnailScheduler = media.thumbnailScheduler,
+                mediaPrivateRenditionWorker = media.privateRenditionWorker,
                 // SEC-7 (#15): incoming activity exported only as the Activity feed shows it.
                 accountDataExportWorker =
                     core.accountDataExportWorkerFor(

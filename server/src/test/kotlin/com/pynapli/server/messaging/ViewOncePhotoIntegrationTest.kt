@@ -590,6 +590,66 @@ class ViewOncePhotoIntegrationTest {
         }
 
     @Test
+    fun slice3ARecipientGetsTheCopiesNeverTheOriginalOnceTheyAreReady() =
+        runBlocking<Unit> {
+            val service = service()
+            val chat = chat()
+            val asset = storedAsset()
+            val sent = service.sendMediaMessage(sender, chat, SendMediaMessageRequestDto(mediaAssetId = "$asset")).messageId
+
+            // Before the reveal the recipient gets no URL for any copy.
+            val locked = service.getConversationDetail(recipient, chat).messages.single()
+            assertNull(locked.mediaUrl)
+            assertNull(locked.mediaThumbnailUrl)
+            // Not ready yet: a revealed recipient falls back to the original, with no thumbnail.
+            val early = service.revealMessageMedia(recipient, sent)
+            assertEquals("url://$asset", early.mediaUrl)
+            assertNull(early.mediaThumbnailUrl)
+
+            dataSource.exec("UPDATE media_assets SET private_renditions_ready_at = now() WHERE id = ?", asset)
+
+            val forRecipient = service.getConversationDetail(recipient, chat).messages.single()
+            assertEquals("view://$asset", forRecipient.mediaUrl, "the recipient gets the 1080 copy, never the original")
+            assertEquals("thumb://$asset", forRecipient.mediaThumbnailUrl)
+            val inbox =
+                service
+                    .listConversations(recipient)
+                    .items
+                    .single()
+                    .lastMessage!!
+            assertEquals("view://$asset", inbox.mediaUrl, "inbox lastMessage")
+            val forSender = service.getConversationDetail(sender, chat).messages.single()
+            assertEquals("url://$asset", forSender.mediaUrl, "the sender keeps the original")
+            assertEquals("thumb://$asset", forSender.mediaThumbnailUrl)
+            // Someone outside the conversation gets nothing, as before.
+            assertFailsWith<MessagingException> { service.getConversationDetail(other, chat) }
+            assertFailsWith<MessagingException> { service.revealMessageMedia(other, sent) }
+        }
+
+    @Test
+    fun slice3AViewOnceOpenServesTheViewCopyOnceItIsReadyAndStillNeverAUrl() =
+        runBlocking<Unit> {
+            val service = service()
+            val chat = chat()
+            val asset = storedAsset()
+            val copy = byteArrayOf(0x10, 0x80.toByte(), 0x01)
+            store.put("media/$asset/v1-private-1080.jpg", copy)
+            dataSource.exec("UPDATE media_assets SET private_renditions_ready_at = now() WHERE id = ?", asset)
+            val sent = sendViewOnce(service, chat, asset)
+
+            val opened = service.openViewOncePhoto(recipient, sent)
+
+            assertTrue(copy.contentEquals(opened.bytes), "the 1080 copy, not the sender's original")
+            assertEquals("image/jpeg", opened.contentType)
+            for (viewer in listOf(sender, recipient)) {
+                val message = service.getConversationDetail(viewer, chat).messages.single()
+                assertNull(message.mediaUrl)
+                assertNull(message.mediaThumbnailUrl)
+            }
+            assertFalse(asset in signedAssets)
+        }
+
+    @Test
     fun aViewOnceAssetIsNeverSignedOnAnyReadPath() =
         runBlocking<Unit> {
             val service = service()
@@ -817,15 +877,34 @@ private class InMemoryObjectStore : MediaObjectStore {
     ) {
         objects[objectKey] = bytes
     }
+
+    override suspend fun writeDerived(
+        storageBucket: String,
+        objectKey: String,
+        mediaAssetId: UUID,
+        bytes: ByteArray,
+    ) {
+        objects[objectKey] = bytes
+    }
 }
 
-/** Records every asset a URL is signed for. */
+/** Records every asset a URL is signed for, the private renditions (slice 3) included; the scheme names the object. */
 private class RecordingResolver(
     private val signed: MutableList<UUID>,
 ) : MediaAssetUrlResolver {
     override fun publicContentUrl(mediaAssetId: UUID): String {
         signed += mediaAssetId
         return "url://$mediaAssetId"
+    }
+
+    override fun privateThumbnailContentUrl(mediaAssetId: UUID): String {
+        signed += mediaAssetId
+        return "thumb://$mediaAssetId"
+    }
+
+    override fun privateViewContentUrl(mediaAssetId: UUID): String {
+        signed += mediaAssetId
+        return "view://$mediaAssetId"
     }
 }
 

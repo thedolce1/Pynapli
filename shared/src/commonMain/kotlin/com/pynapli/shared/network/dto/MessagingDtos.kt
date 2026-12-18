@@ -147,6 +147,9 @@ data class MessageDto(
     val mediaWidth: Int? = null,
     val mediaHeight: Int? = null,
     val mediaUrl: String? = null,
+    // A 480 px copy of the photo for the chat bubble, set only with [mediaUrl] and only once the server made
+    // it. For a recipient, [mediaUrl] is then a 1080 px copy, never the sender's original.
+    val mediaThumbnailUrl: String? = null,
     val mediaRevealed: Boolean = false,
     // MC-VO: a view-once photo. It never carries a [mediaUrl], to anyone (the sender included): a recipient
     // gets the bytes once from POST /v1/messages/{id}/view-once/open. [mediaRevealed] stays false.

@@ -93,6 +93,44 @@ class ThumbnailRenderer(
             sized(decoded, orientation, CLEAN_MAX_EDGE_PX, CLEAN_JPEG_QUALITY)
         }
 
+    /**
+     * Slice 3: [renderClean] plus the two private renditions ([MediaPrivateRenditions]) from the SAME
+     * decode, for a private album or chat photo. The clean copy follows exactly the [renderClean] rules
+     * (and throws the same way); the renditions are best effort: if either can't be made,
+     * [RenderedCleanWithPrivate.renditions] is null and the clean copy still stands, so a rendition can
+     * never refuse an upload.
+     */
+    fun renderCleanWithPrivate(original: ByteArray): RenderedCleanWithPrivate =
+        guarded(original) {
+            val orientation = ExifOrientation.read(original)
+            val decoded = toOpaqueRgb(decodeSubsampled(original, CLEAN_MAX_EDGE_PX, headroom = CLEAN_DECODE_HEADROOM))
+            val clean = sized(decoded, orientation, CLEAN_MAX_EDGE_PX, CLEAN_JPEG_QUALITY)
+            val renditions =
+                try {
+                    privateFrom(decoded, orientation)
+                } catch (error: Exception) {
+                    null
+                }
+            RenderedCleanWithPrivate(clean = clean, renditions = renditions)
+        }
+
+    /** Slice 3 backfill: the two private renditions from an already-stored clean copy (one decode). */
+    fun renderPrivate(clean: ByteArray): RenderedPrivate =
+        guarded(clean) {
+            val orientation = ExifOrientation.read(clean)
+            val decoded = toOpaqueRgb(decodeSubsampled(clean, MediaPrivateRenditions.VIEW_MAX_EDGE_PX, headroom = CARD_DECODE_HEADROOM))
+            privateFrom(decoded, orientation)
+        }
+
+    private fun privateFrom(
+        decoded: BufferedImage,
+        orientation: Int,
+    ): RenderedPrivate =
+        RenderedPrivate(
+            thumbnail = sized(decoded, orientation, MediaPrivateRenditions.THUMB_MAX_EDGE_PX, MediaPrivateRenditions.THUMB_JPEG_QUALITY),
+            view = sized(decoded, orientation, MediaPrivateRenditions.VIEW_MAX_EDGE_PX, MediaPrivateRenditions.VIEW_JPEG_QUALITY),
+        )
+
     private inline fun <T> guarded(
         original: ByteArray,
         block: () -> T,
@@ -273,6 +311,18 @@ class RenderedThumbnail(
 class RenderedRenditions(
     val thumbnail: RenderedThumbnail?,
     val card: RenderedThumbnail,
+)
+
+/** Slice 3: the private album / chat photo renditions ([MediaPrivateRenditions]). */
+class RenderedPrivate(
+    val thumbnail: RenderedThumbnail,
+    val view: RenderedThumbnail,
+)
+
+/** The clean copy, and the private renditions unless they could not be made (best effort). */
+class RenderedCleanWithPrivate(
+    val clean: RenderedThumbnail,
+    val renditions: RenderedPrivate?,
 )
 
 class ThumbnailRenderException(

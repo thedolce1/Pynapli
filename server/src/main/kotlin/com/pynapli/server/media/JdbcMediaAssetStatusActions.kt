@@ -102,7 +102,8 @@ private fun Connection.updateMediaAssetStatus(
                   processing_status,
                   created_at,
                   updated_at,
-                  deleted_at
+                  deleted_at,
+                  private_renditions_ready_at
         """.trimIndent()
 
     return prepareStatement(sql).use { statement ->

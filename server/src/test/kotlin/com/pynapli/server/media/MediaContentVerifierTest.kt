@@ -71,6 +71,63 @@ class MediaContentVerifierTest {
         }
 
     @Test
+    fun privateAlbumAndChatImagesGetBothPrivateRenditionsFromTheCleanDecode() =
+        runBlocking {
+            listOf("private", "message").forEachIndexed { index, kind ->
+                val id = UUID.fromString("20000000-0000-0000-0000-00000000b00$index")
+                val repository = FakeContentCheckRepository(stagedRow(id).copy(intendedAlbumKind = kind))
+                storage.saveUpload(id.toString(), "image/jpeg", jpegWithGpsExif(plainJpeg(1_600, 1_200)), staged = true)
+                val store = RecordingStore(LocalMediaObjectStore(storage))
+
+                val outcome = StoredMediaContentVerifier(repository, store, LocalMediaObjectDeleter(storage)).verify(owner, id)
+
+                assertEquals(MediaContentOutcome.CLEAN_IMAGE, outcome, kind)
+                assertEquals(listOf(mediaPrivateThumbnailObjectKey(id), mediaPrivateViewObjectKey(id)), store.derivedKeys, kind)
+                assertEquals(setOf(id), repository.privateRenditionsReady, kind)
+                val thumb = ImageIO.read(ByteArrayInputStream(storage.loadPrivateRendition(id.toString(), LocalPrivateRendition.THUMB)))
+                val view = ImageIO.read(ByteArrayInputStream(storage.loadPrivateRendition(id.toString(), LocalPrivateRendition.VIEW)))
+                assertEquals(480 to 360, thumb.width to thumb.height, kind)
+                assertEquals(1_080 to 810, view.width to view.height, kind)
+                store.derivedBytes.forEach { bytes ->
+                    assertFalse(bytes.containsAscii("Exif"), "no EXIF/GPS in a private rendition ($kind)")
+                    assertFalse(bytes.hasMarker(0xE1), "no APP1 segment ($kind)")
+                }
+                // The clean copy itself is unchanged by the renditions (at most 2048 px, here its own size).
+                assertEquals(1_600, ImageIO.read(ByteArrayInputStream(storage.loadUpload(id.toString()).bytes)).width)
+            }
+        }
+
+    @Test
+    fun aProfileImageGetsNoPrivateRenditions() =
+        runBlocking {
+            val repository = FakeContentCheckRepository(stagedRow().copy(intendedAlbumKind = "profile"))
+            storage.saveUpload(assetId.toString(), "image/jpeg", plainJpeg(1_600, 1_200), staged = true)
+            val store = RecordingStore(LocalMediaObjectStore(storage))
+
+            assertEquals(MediaContentOutcome.CLEAN_IMAGE, StoredMediaContentVerifier(repository, store, LocalMediaObjectDeleter(storage)).verify(owner, assetId))
+
+            assertTrue(store.derivedKeys.isEmpty())
+            assertTrue(repository.privateRenditionsReady.isEmpty())
+        }
+
+    @Test
+    fun aFailedRenditionWriteNeverFailsTheUploadAndLeavesTheCopiesUnready() =
+        runBlocking {
+            val repository = FakeContentCheckRepository(stagedRow().copy(intendedAlbumKind = "private"))
+            storage.saveUpload(assetId.toString(), "image/jpeg", plainJpeg(), staged = true)
+            val store = RecordingStore(LocalMediaObjectStore(storage), failDerived = true)
+
+            val outcome = StoredMediaContentVerifier(repository, store, LocalMediaObjectDeleter(storage)).verify(owner, assetId)
+
+            assertEquals(MediaContentOutcome.CLEAN_IMAGE, outcome)
+            assertFalse(repository.rejected)
+            assertEquals("image/jpeg", repository.recordedType, "the clean copy is recorded")
+            assertNotNull(storage.servedSize(assetId))
+            assertTrue(repository.privateRenditionsReady.isEmpty(), "left for the backfill")
+            assertTrue(repository.claimed.isNotEmpty(), "the claim is not released as for a failed check")
+        }
+
+    @Test
     fun aPolyglotsAppendedPayloadNeverReachesTheServedCopy() =
         runBlocking {
             val payload = "<html><script>alert(document.cookie)</script></html>"
@@ -378,6 +435,7 @@ class MediaContentVerifierTest {
         var recordedSize: Long? = null
         var rejected = false
         var stagedKeyCleared = false
+        val privateRenditionsReady = mutableSetOf<UUID>()
 
         /** False: another check holds every row's claim. */
         var claimAvailable = true
@@ -432,6 +490,11 @@ class MediaContentVerifierTest {
             stagedKeyCleared = true
             return true
         }
+
+        override suspend fun markPrivateRenditionsReady(mediaAssetId: UUID): Boolean {
+            privateRenditionsReady += mediaAssetId
+            return true
+        }
     }
 
     /** Counts reads that started and holds each one until [gate] opens. */
@@ -453,11 +516,35 @@ class MediaContentVerifierTest {
         }
     }
 
-    private fun plainJpeg(): ByteArray {
-        val image = BufferedImage(64, 48, BufferedImage.TYPE_INT_RGB)
+    /** Captures the private rendition writes; [failDerived] makes each one fail like a storage outage. */
+    private class RecordingStore(
+        private val delegate: MediaObjectStore,
+        private val failDerived: Boolean = false,
+    ) : MediaObjectStore by delegate {
+        val derivedKeys = mutableListOf<String>()
+        val derivedBytes = mutableListOf<ByteArray>()
+
+        override suspend fun writeDerived(
+            storageBucket: String,
+            objectKey: String,
+            mediaAssetId: UUID,
+            bytes: ByteArray,
+        ) {
+            if (failDerived) throw java.io.IOException("rendition write returned HTTP 503")
+            derivedKeys += objectKey
+            derivedBytes += bytes
+            delegate.writeDerived(storageBucket, objectKey, mediaAssetId, bytes)
+        }
+    }
+
+    private fun plainJpeg(
+        width: Int = 64,
+        height: Int = 48,
+    ): ByteArray {
+        val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
         val graphics = image.createGraphics()
         graphics.color = Color(200, 60, 90)
-        graphics.fillRect(0, 0, 64, 48)
+        graphics.fillRect(0, 0, width, height)
         graphics.dispose()
         val out = ByteArrayOutputStream()
         ImageIO.write(image, "jpeg", out)
@@ -465,7 +552,7 @@ class MediaContentVerifierTest {
     }
 
     /** A real JPEG with an APP1 EXIF block holding a GPS IFD (latitude 51°30'26" N). */
-    private fun jpegWithGpsExif(): ByteArray {
+    private fun jpegWithGpsExif(jpeg: ByteArray = plainJpeg()): ByteArray {
         val tiff = ByteBuffer.allocate(80)
         tiff
             .put('M'.code.toByte())
@@ -507,7 +594,6 @@ class MediaContentVerifierTest {
         val exif = "Exif".toByteArray() + byteArrayOf(0, 0) + tiffBytes
         val length = exif.size + 2
         val app1 = byteArrayOf(0xFF.toByte(), 0xE1.toByte(), (length shr 8).toByte(), (length and 0xFF).toByte()) + exif
-        val jpeg = plainJpeg()
         // Right after SOI (FFD8).
         return jpeg.copyOfRange(0, 2) + app1 + jpeg.copyOfRange(2, jpeg.size)
     }

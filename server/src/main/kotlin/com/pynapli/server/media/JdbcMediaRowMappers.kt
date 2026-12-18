@@ -21,7 +21,8 @@ internal fun Connection.loadAsset(mediaAssetId: UUID): MediaAssetRecord? =
                processing_status,
                created_at,
                updated_at,
-               deleted_at
+               deleted_at,
+               private_renditions_ready_at
         FROM media_assets
         WHERE id = ?
         """.trimIndent(),
@@ -60,6 +61,7 @@ internal fun ResultSet.toMediaAssetRecord(): MediaAssetRecord =
         createdAt = getTimestamp("created_at").toInstant(),
         updatedAt = getTimestamp("updated_at").toInstant(),
         deletedAt = getTimestamp("deleted_at")?.toInstant(),
+        privateRenditionsReady = getTimestamp("private_renditions_ready_at") != null,
     )
 
 internal fun ResultSet.toMediaAlbumRecord(): MediaAlbumRecord =

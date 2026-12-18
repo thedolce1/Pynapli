@@ -6,6 +6,7 @@ import com.pynapli.shared.network.dto.MediaAlbumItemDto
 internal fun MediaAlbumItemDto.toUi(
     kind: MediaAlbumKindUi,
     mediaUrl: String? = null,
+    thumbnailUrl: String? = null,
 ): MediaAlbumItemUi =
     MediaAlbumItemUi(
         mediaAssetId = mediaAsset.mediaAssetId,
@@ -18,6 +19,7 @@ internal fun MediaAlbumItemDto.toUi(
         sortOrder = sortOrder,
         createdAt = addedAt,
         mediaUrl = mediaUrl,
+        thumbnailUrl = thumbnailUrl,
     )
 
 internal fun MediaAlbumGrantDto.toUi(): MediaPrivateGrantUi =

@@ -24,6 +24,7 @@ import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSession
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * Only the derived public renditions may be cached by anyone; every other object the server writes to
@@ -47,6 +48,9 @@ class MediaCachePolicyTest {
             listOf(
                 mediaObjectKey(id),
                 mediaUploadObjectKey(id),
+                // Slice 3: the private album / chat photo renditions stay private.
+                mediaPrivateThumbnailObjectKey(id),
+                mediaPrivateViewObjectKey(id),
                 "media/$id/v1-private-thumb-480.jpg",
                 "media/$id/v1-private-1080.jpg",
                 "media/$id/v2-thumb-480.jpg",
@@ -136,6 +140,23 @@ class MediaCachePolicyTest {
             assertStoredAndSigned(card, MediaCachePolicy.PUBLIC_RENDITION, renditionUrl(mediaCardObjectKey(id)))
         }
 
+    @Test
+    fun privateRenditionsAreStoredPrivateWithoutAPrecondition(): Unit =
+        runBlocking {
+            assertEquals("media/$id/v1-private-thumb-480.jpg", mediaPrivateThumbnailObjectKey(id))
+            assertEquals("media/$id/v1-private-1080.jpg", mediaPrivateViewObjectKey(id))
+            val client = CapturingHttpClient()
+            val store = GcsMediaObjectStore(factory, client)
+            store.writeDerived("bucket", mediaPrivateThumbnailObjectKey(id), id, byteArrayOf(1))
+            store.writeDerived("bucket", mediaPrivateViewObjectKey(id), id, byteArrayOf(2))
+
+            val (thumb, view) = client.requests
+            assertStoredAndSigned(thumb, MediaCachePolicy.PRIVATE, renditionUrl(mediaPrivateThumbnailObjectKey(id), MediaCachePolicy.PRIVATE))
+            assertStoredAndSigned(view, MediaCachePolicy.PRIVATE, renditionUrl(mediaPrivateViewObjectKey(id), MediaCachePolicy.PRIVATE))
+            assertEquals(listOf("image/jpeg"), view.headers().allValues("Content-Type"))
+            assertTrue(view.headers().allValues(GCS_IF_GENERATION_MATCH_HEADER).isEmpty(), "a retried render overwrites its own copy")
+        }
+
     private fun renditionUrl(objectKey: String): String =
         factory
             .sign(
@@ -144,6 +165,19 @@ class MediaCachePolicyTest {
                 objectKey = objectKey,
                 ttl = Duration.ofMinutes(1),
                 extraSignedHeaders = mapOf("content-type" to "image/jpeg", "cache-control" to MediaCachePolicy.PUBLIC_RENDITION),
+            ).url
+
+    private fun renditionUrl(
+        objectKey: String,
+        cacheControl: String,
+    ): String =
+        factory
+            .sign(
+                method = "PUT",
+                bucket = "bucket",
+                objectKey = objectKey,
+                ttl = Duration.ofMinutes(1),
+                extraSignedHeaders = mapOf("content-type" to "image/jpeg", "cache-control" to cacheControl),
             ).url
 
     /**

@@ -115,19 +115,26 @@ class MediaServiceMessageMediaGateway(
 
     override fun contentUrl(mediaAssetId: UUID): String? = mediaAssetUrlResolver?.publicContentUrl(mediaAssetId)
 
+    override fun privateViewUrl(mediaAssetId: UUID): String? = mediaAssetUrlResolver?.privateViewContentUrl(mediaAssetId)
+
+    override fun privateThumbnailUrl(mediaAssetId: UUID): String? = mediaAssetUrlResolver?.privateThumbnailContentUrl(mediaAssetId)
+
     override suspend fun readBytes(mediaAssetId: UUID): MessageMediaBytes? {
         val store = objectStore ?: return null
         val asset = repository.findStoredMessageMediaAsset(mediaAssetId) ?: return null
         if (!store.supports(asset.storageProvider)) return null
+        // Slice 3: the recipient gets the 1080 px copy once it exists, never the sender's original.
+        val objectKey = if (asset.privateRenditionsReady) mediaPrivateViewObjectKey(mediaAssetId) else asset.storageObjectKey
         val bytes =
             try {
-                store.read(asset.storageBucket, asset.storageObjectKey, mediaAssetId, MEDIA_IMAGE_MAX_BYTES)
+                store.read(asset.storageBucket, objectKey, mediaAssetId, MEDIA_IMAGE_MAX_BYTES)
             } catch (_: MediaObjectMissingException) {
                 return null
             } catch (_: MediaObjectTooLargeException) {
                 return null
             }
-        return MessageMediaBytes(bytes = bytes, contentType = asset.contentType)
+        val contentType = if (asset.privateRenditionsReady) MediaPrivateRenditions.CONTENT_TYPE else asset.contentType
+        return MessageMediaBytes(bytes = bytes, contentType = contentType)
     }
 
     private fun MediaAssetRecord.toPrepared(): PreparedMessageMedia =

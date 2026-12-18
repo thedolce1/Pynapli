@@ -22,7 +22,7 @@ import javax.crypto.spec.SecretKeySpec
  * the server sees as loopback), but physical devices on the LAN and the demo tunnel (forwarding
  * headers) are not loopback, and both are supported local-QA targets (`configureRequestMediaBaseUrl`).
  *
- * - GET binds the asset id, the rendition (`orig`, `thumb`, `card`) and the expiry.
+ * - GET binds the asset id, the rendition (`orig`, `thumb`, `card`, `private-thumb`, `private-view`) and the expiry.
  * - PUT binds the asset id, the content type, the size cap, the staging flag and the expiry; the route
  *   also requires the request's Content-Type to equal the signed one, and writes create-only.
  *
@@ -124,6 +124,10 @@ class LocalMediaUrlSigner(
         const val RENDITION_ORIGINAL = "orig"
         const val RENDITION_THUMBNAIL = "thumb"
         const val RENDITION_CARD = "card"
+
+        // Slice 3: the private album / chat photo renditions.
+        const val RENDITION_PRIVATE_THUMB = "private-thumb"
+        const val RENDITION_PRIVATE_VIEW = "private-view"
 
         /** A fresh random key: URLs live as long as this server process. */
         fun random(clock: Clock = Clock.systemUTC()): LocalMediaUrlSigner = LocalMediaUrlSigner(ByteArray(32).also(SecureRandom()::nextBytes), clock)

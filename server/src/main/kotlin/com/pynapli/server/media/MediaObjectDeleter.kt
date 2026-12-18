@@ -13,7 +13,8 @@ import java.util.UUID
 /**
  * Deletes one stored media object: verification selfies on their retention schedule
  * (PhotoVerificationService), and since SEC-3 every object of a purged media row (original, staged
- * upload) in [JdbcMediaCleanupRepository] plus the staged upload once its clean copy exists.
+ * upload, and since slice 3 the private renditions) in [JdbcMediaCleanupRepository] plus the staged
+ * upload once its clean copy exists.
  */
 interface MediaObjectDeleter {
     /** False for a provider this deleter can't reach (its objects are left to bucket lifecycle rules). */
@@ -81,8 +82,9 @@ class GcsMediaObjectDeleter(
 }
 
 /**
- * Local/test storage: the staged-upload key removes only the staged file (the clean copy stays);
- * any other key removes every file of the asset.
+ * Local/test storage: the staged-upload key removes only the staged file (the clean copy stays), a
+ * private rendition key only that rendition's file; any other key removes every file of the asset
+ * (private renditions included).
  */
 class LocalMediaObjectDeleter(
     private val storage: LocalMediaUploadStorage,
@@ -94,8 +96,11 @@ class LocalMediaObjectDeleter(
         mediaAssetId: UUID,
     ): Boolean =
         withContext(Dispatchers.IO) {
+            val rendition = localPrivateRendition(storageObjectKey, mediaAssetId)
             if (storageObjectKey == mediaUploadObjectKey(mediaAssetId)) {
                 storage.deleteStaged(mediaAssetId)
+            } else if (rendition != null) {
+                storage.deletePrivateRendition(mediaAssetId, rendition)
             } else {
                 storage.deleteUpload(mediaAssetId)
             }

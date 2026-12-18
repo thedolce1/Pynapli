@@ -35,6 +35,8 @@ class JdbcMediaRepository(
 
     override suspend fun releaseContentCheck(mediaAssetId: UUID): Boolean = dataSource.releaseMediaContentCheck(mediaAssetId)
 
+    override suspend fun markPrivateRenditionsReady(mediaAssetId: UUID): Boolean = dataSource.markMediaPrivateRenditionsReady(mediaAssetId)
+
     override suspend fun ensureAlbum(
         ownerUserId: UUID,
         kind: String,

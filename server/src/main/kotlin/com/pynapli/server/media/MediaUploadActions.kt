@@ -87,7 +87,7 @@ internal class MediaUploadActions(
             )
 
         return MediaUploadSlotDto(
-            mediaAsset = asset.toDto(mediaAssetUrlResolver),
+            mediaAsset = asset.toDto(mediaAssetUrlResolver, ownerUserId),
             album = album.toDto(),
             uploadUrl = destination.uploadUrl,
             uploadMethod = destination.uploadMethod,
@@ -147,7 +147,7 @@ internal class MediaUploadActions(
                     // recorded for (a crash between attach and moderation) is moderated now.
                     val asset = completion.item.mediaAsset
                     if (completion.scanned || asset.processingStatus != "uploaded" || asset.moderationStatus != "pending") {
-                        return completion.item.toDto(mediaAssetUrlResolver)
+                        return completion.item.toDto(mediaAssetUrlResolver, ownerUserId)
                     }
                     completion.item
                 }
@@ -158,7 +158,7 @@ internal class MediaUploadActions(
         // A video passed its container check but is never auto-approved: it stays held for a person.
         if (contentOutcome == MediaContentOutcome.VIDEO_HELD) {
             repository.markModerationScanned(ownerUserId, mediaAssetId)
-            return item.toDto(mediaAssetUrlResolver)
+            return item.toDto(mediaAssetUrlResolver, ownerUserId)
         }
 
         // Moderation hook: a profile photo is approved or held for a person before discovery (never
@@ -169,7 +169,7 @@ internal class MediaUploadActions(
         repository.markModerationScanned(ownerUserId, mediaAssetId)
         if (album.kind == "profile" && visibleAsset.isApprovedReady()) notifyProfilePhotoApproved(mediaAssetId)
 
-        return item.copy(mediaAsset = visibleAsset).toDto(mediaAssetUrlResolver)
+        return item.copy(mediaAsset = visibleAsset).toDto(mediaAssetUrlResolver, ownerUserId)
     }
 
     private suspend fun applyModerationDecision(
