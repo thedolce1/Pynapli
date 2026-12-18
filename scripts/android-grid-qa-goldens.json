@@ -1,4 +1,5 @@
 {
+  "nonBlackRecalibrated": "2026-12-18 (UI-1a): the non-black cut moved 15 -> 32 luma so the plum night background no longer counts as content; each min that sat within 15% of the new measurement became 70% of the lowest measured value.",
   "version": 1,
   "description": "Connected Android Grid QA golden assertions. These are intentionally structural signatures rather than exact pixel images because emulator time, density, and platform chrome can vary.",
   "stages": {
@@ -26,7 +27,7 @@
         "minHeight": 1280,
         "minDarkRatio": 0.45,
         "maxBrightRatio": 0.18,
-        "minNonBlackRatio": 0.32,
+        "minNonBlackRatio": 0.194,
         "minAccentYellowRatio": 0.0008,
         "minColorBucketCount": 12
       }
@@ -109,7 +110,7 @@
         "minHeight": 1280,
         "minDarkRatio": 0.45,
         "maxBrightRatio": 0.18,
-        "minNonBlackRatio": 0.32,
+        "minNonBlackRatio": 0.194,
         "minAccentYellowRatio": 0.0008,
         "minColorBucketCount": 12
       }
@@ -157,7 +158,7 @@
         "minHeight": 1280,
         "minDarkRatio": 0.45,
         "maxBrightRatio": 0.18,
-        "minNonBlackRatio": 0.32,
+        "minNonBlackRatio": 0.194,
         "minAccentYellowRatio": 0.0008,
         "minColorBucketCount": 12
       }
