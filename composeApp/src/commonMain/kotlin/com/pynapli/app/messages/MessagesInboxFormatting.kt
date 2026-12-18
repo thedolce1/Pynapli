@@ -70,12 +70,12 @@ internal fun ConversationDto.partnerInviteUiState(viewerUserId: String?): Partne
     }
 }
 
-// Only origins worth calling out get a chip; a plain Grid chat (most of the inbox) gets none.
+// Only origins worth calling out get a chip; a plain Grid chat (most of the inbox) gets none. Any other value
+// (the retired `intro_note`, or an origin a newer server adds) gets no chip rather than failing the row.
 internal fun String.originLabel(): String? =
     when (this) {
         "swipe" -> "Match"
         "psync" -> "Psync match"
-        "intro_note" -> "Intro"
         else -> null
     }
 

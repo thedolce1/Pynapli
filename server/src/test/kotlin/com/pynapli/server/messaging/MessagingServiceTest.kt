@@ -83,6 +83,27 @@ class MessagingServiceTest {
         }
 
     @Test
+    fun createDirectConversationRefusesRetiredAndServerOnlyOrigins() =
+        runBlocking {
+            // MC-7 (P1): intro_note is retired and psync is server-made, so neither opens a chat from a client.
+            val viewerId = UUID.randomUUID()
+            val targetId = UUID.randomUUID()
+            val service = MessagingService(InMemoryMessagingRepository(setOf(targetId)))
+
+            listOf("intro_note", "psync", "event").forEach { origin ->
+                val error =
+                    assertFailsWith<MessagingException> {
+                        service.createDirectConversation(
+                            viewerId,
+                            CreateDirectConversationRequestDto(targetUserId = targetId.toString(), origin = origin),
+                        )
+                    }
+
+                assertEquals("INVALID_CONVERSATION_ORIGIN", error.code)
+            }
+        }
+
+    @Test
     fun createDirectConversationRespectsRecipientMessagingSetting() =
         runBlocking {
             val viewerId = UUID.randomUUID()
