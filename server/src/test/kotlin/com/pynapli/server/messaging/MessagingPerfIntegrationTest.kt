@@ -37,8 +37,9 @@ import kotlin.test.assertTrue
  *    viewer is only invited to, a chat with a tombstone), for a viewer with a contact-hide token;
  *  - P7: the thread page query walks V197's idx_messages_conversation_page, tombstones included: no Seq Scan on
  *    messages and no Sort, on the first page and on a cursor page;
- *  - the send, typing and delete fan-out reuse the members loaded before the action and still leave out a member
- *    who left and one only invited (blocks: GroupFanOutIntegrationTest).
+ *  - the send, typing and delete fan-out leave out a member who left and one only invited (blocks:
+ *    GroupFanOutIntegrationTest), and the send and delete fan-out re-read the members after the write, so a member
+ *    who leaves between the guard's load and the insert gets no delta and no push.
  */
 class MessagingPerfIntegrationTest {
     private val dataSource: DataSource = PynapliTestDatabase.dataSource
@@ -165,6 +166,118 @@ class MessagingPerfIntegrationTest {
             val deleted = fanOut(MessageDeltaType.MESSAGE_DELETED) { service.deleteOwnMessage(alex, requireNotNull(sent)) }
             assertEquals(setOf(alex, sam), deleted.first)
         }
+
+    @Test
+    fun fanOutRereadsMembersAfterTheWrite() =
+        runBlocking<Unit> {
+            val alex = UUID.randomUUID()
+            val jo = UUID.randomUUID()
+            val sam = UUID.randomUUID()
+            val kim = UUID.randomUUID()
+            dataSource.insertDiscoverableUser(alex, "Alex", 35, -79.38, 43.65)
+            dataSource.insertDiscoverableUser(jo, "Jo", 34, -79.381, 43.651)
+            dataSource.insertDiscoverableUser(sam, "Sam", 33, -79.382, 43.652)
+            dataSource.insertDiscoverableUser(kim, "Kim", 32, -79.383, 43.653)
+            dataSource.insertActiveProfileLink(userId = alex, linkedUserId = jo)
+            dataSource.insertActiveProfileLink(userId = jo, linkedUserId = alex)
+            val broadcaster = MessageBroadcaster()
+            val pushes = RecordingPublisher()
+            val repository = LeaveBeforeWrite(JdbcMessagingRepository(dataSource, contactBlockTokens = tokens))
+            val service =
+                MessagingService(
+                    repository,
+                    blockRepository = JdbcBlockRepository(dataSource),
+                    notificationPublisher = pushes,
+                    messageBroadcaster = broadcaster,
+                )
+
+            // Two group chats with Jo in each: Alex and Sam's for the send, Alex and Kim's for the delete.
+            suspend fun groupWithJo(other: UUID): String {
+                val request = CreateDirectConversationRequestDto(targetUserId = other.toString(), origin = "grid")
+                val id = service.createDirectConversation(alex, request).conversation.conversationId
+                service.sendMessage(alex, id, SendMessageRequestDto(body = "Hi"))
+                service.sendMessage(other, id, SendMessageRequestDto(body = "Hi Alex"))
+                service.inviteLinkedPartnerToConversation(alex, id)
+                service.acceptPartnerInvite(jo, id)
+                service.acceptPartnerInvite(other, id)
+                return id
+            }
+            val conversationId = groupWithJo(sam)
+            val deleteConversationId = groupWithJo(kim)
+            val kept = service.sendMessage(alex, deleteConversationId, SendMessageRequestDto(body = "Before Jo goes")).messageId
+
+            suspend fun recipients(action: suspend () -> Unit): Pair<Set<UUID>, Set<UUID>> {
+                val deltas = mutableListOf<MessageRealtimeDelta>()
+                val collector = launch(start = CoroutineStart.UNDISPATCHED) { broadcaster.deltas.collect { deltas += it } }
+                pushes.events.clear()
+                action()
+                delay(300)
+                collector.cancel()
+                return deltas.map { it.recipientUserId }.toSet() to
+                    pushes.events
+                        .filter { it.kind == NotificationKind.MESSAGE }
+                        .map { it.recipientUserId }
+                        .toSet()
+            }
+
+            // Jo is still an active member when the send loads the members, and leaves just before the insert.
+            repository.leaveBeforeNextWrite = jo
+            val send = recipients { service.sendMessage(alex, conversationId, SendMessageRequestDto(body = "Just us")) }
+            assertEquals(null, repository.leaveBeforeNextWrite, "the leave ran inside the send")
+            assertFalse(jo in send.first, "no delta to the member who left before the insert: ${send.first}")
+            assertFalse(jo in send.second, "no push to the member who left before the insert")
+            assertEquals(setOf(sam), send.second, "the push still reaches the members still in it")
+
+            // The same for a delete: Jo leaves Alex and Kim's chat between the delete's guard and the delete itself.
+            repository.leaveBeforeNextWrite = jo
+            val deleted = recipients { service.deleteOwnMessage(alex, kept) }
+            assertEquals(null, repository.leaveBeforeNextWrite, "the leave ran inside the delete")
+            assertEquals(setOf(alex, kim), deleted.first, "the delete delta to the members still in it, not to Jo")
+        }
+
+    /** A leave that commits after the action loaded the members and before its write (the send's or the delete's). */
+    private class LeaveBeforeWrite(
+        private val delegate: MessagingRepository,
+    ) : MessagingRepository by delegate {
+        var leaveBeforeNextWrite: UUID? = null
+
+        private suspend fun leaveIfArmed(conversationId: UUID) {
+            val leaver = leaveBeforeNextWrite ?: return
+            leaveBeforeNextWrite = null
+            check(delegate.leaveConversation(leaver, conversationId)) { "the armed leave must commit" }
+        }
+
+        override suspend fun sendMessage(
+            userId: UUID,
+            conversationId: UUID,
+            body: String,
+            moderationStatus: String,
+            bodyFingerprint: String?,
+            safetyReason: String?,
+            clientIdempotencyKey: String?,
+            messageIdFactory: () -> UUID,
+        ): MessageRecord? {
+            leaveIfArmed(conversationId)
+            return delegate.sendMessage(
+                userId,
+                conversationId,
+                body,
+                moderationStatus,
+                bodyFingerprint,
+                safetyReason,
+                clientIdempotencyKey,
+                messageIdFactory,
+            )
+        }
+
+        override suspend fun deleteOwnMessage(
+            userId: UUID,
+            messageId: UUID,
+        ): MessageRecord? {
+            delegate.findMessageConversationId(userId, messageId)?.let { leaveIfArmed(it) }
+            return delegate.deleteOwnMessage(userId, messageId)
+        }
+    }
 
     private class RecordingPublisher : NotificationPublisher {
         val events = mutableListOf<NotificationEventDraft>()
