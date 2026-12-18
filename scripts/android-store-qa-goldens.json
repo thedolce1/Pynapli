@@ -1,4 +1,5 @@
 {
+  "nonBlackRecalibrated": "2026-12-18 (UI-1a): the non-black cut moved 15 -> 32 luma so the plum night background no longer counts as content; each min that sat within 15% of the new measurement became 70% of the lowest measured value.",
   "description": "Connected Android Store QA golden assertions. These use structural text and coarse screenshot checks because emulator density, status bar chrome, and seeded data can vary.",
   "stages": {
     "storeInitial": {
@@ -42,7 +43,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.12,
+        "minNonBlackRatio": 0.053,
         "maxBrightRatio": 0.36,
         "minColorBucketCount": 10
       }
@@ -86,7 +87,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.12,
+        "minNonBlackRatio": 0.052,
         "maxBrightRatio": 0.36,
         "minColorBucketCount": 10
       }
@@ -108,7 +109,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.12,
+        "minNonBlackRatio": 0.051,
         "maxBrightRatio": 0.36,
         "minColorBucketCount": 10
       }
