@@ -146,8 +146,10 @@ class GcsMediaObjectStore(
         withContext(Dispatchers.IO) {
             // Content-Type is signed, so the clean copy is always stored as what it is. Create-only
             // (signed precondition): a concurrent or stale check gets 412 instead of replacing a clean
-            // copy that may already be approved.
-            val signedHeaders = mapOf("content-type" to contentType, GCS_IF_GENERATION_MATCH_HEADER to "0")
+            // copy that may already be approved. Cache-Control is signed and stored as object metadata
+            // (MediaCachePolicy: always private for the served original at media/{id}).
+            val cacheControl = MediaCachePolicy.forObjectKey(objectKey)
+            val signedHeaders = mapOf("content-type" to contentType, GCS_IF_GENERATION_MATCH_HEADER to "0", "cache-control" to cacheControl)
             val signed =
                 signedUrlFactory.sign(
                     method = "PUT",
@@ -163,6 +165,7 @@ class GcsMediaObjectStore(
                     .timeout(requestTimeout)
                     .header("Content-Type", contentType)
                     .header(GCS_IF_GENERATION_MATCH_HEADER, "0")
+                    .header("Cache-Control", cacheControl)
                     .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
                     .build()
             val status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()

@@ -118,8 +118,10 @@ class GcsMediaThumbnailStore(
     ) {
         withContext(Dispatchers.IO) {
             // Content-Type is signed, so the object is always stored as a JPEG. No create-only
-            // precondition: a retried generation overwrites its own earlier attempt.
-            val headers = mapOf("content-type" to MediaThumbnails.CONTENT_TYPE)
+            // precondition: a retried generation overwrites its own earlier attempt. Cache-Control is
+            // signed and stored as object metadata, decided from the key alone (MediaCachePolicy).
+            val cacheControl = MediaCachePolicy.forObjectKey(objectKey)
+            val headers = mapOf("content-type" to MediaThumbnails.CONTENT_TYPE, "cache-control" to cacheControl)
             val signed =
                 signedUrlFactory.sign(
                     method = "PUT",
@@ -134,6 +136,7 @@ class GcsMediaThumbnailStore(
                     .uri(URI.create(signed.url))
                     .timeout(requestTimeout)
                     .header("Content-Type", MediaThumbnails.CONTENT_TYPE)
+                    .header("Cache-Control", cacheControl)
                     .PUT(HttpRequest.BodyPublishers.ofByteArray(bytes))
                     .build()
             val status = httpClient.send(request, HttpResponse.BodyHandlers.discarding()).statusCode()

@@ -127,22 +127,26 @@ class GcsV4SignedUrlFactoryTest {
                     contentType = "image/jpeg",
                 )
 
+        // Unstaged: the PUT writes the served key, so it also stores Cache-Control (MediaCachePolicy).
         assertTrue(
-            destination.uploadUrl.contains("X-Goog-SignedHeaders=content-type%3Bhost%3Bx-goog-content-length-range%3Bx-goog-if-generation-match"),
+            destination.uploadUrl.contains(
+                "X-Goog-SignedHeaders=cache-control%3Bcontent-type%3Bhost%3Bx-goog-content-length-range%3Bx-goog-if-generation-match",
+            ),
             destination.uploadUrl,
         )
         assertEquals("0", destination.uploadHeaders["x-goog-if-generation-match"])
         assertEquals("image/jpeg", destination.uploadHeaders["Content-Type"])
+        assertEquals(MediaCachePolicy.PRIVATE, destination.uploadHeaders["Cache-Control"])
+        val signed = "cache-control;content-type;host;x-goog-content-length-range;x-goog-if-generation-match"
+        val rest =
+            "content-type:image/jpeg\nhost:storage.googleapis.com\n" +
+                "x-goog-content-length-range:1,${com.pynapli.shared.network.dto.MEDIA_IMAGE_MAX_BYTES}\nx-goog-if-generation-match:0\n"
         assertTrue(
-            verifies(
-                destination.uploadUrl,
-                canonicalHeaders =
-                    "content-type:image/jpeg\nhost:storage.googleapis.com\n" +
-                        "x-goog-content-length-range:1,${com.pynapli.shared.network.dto.MEDIA_IMAGE_MAX_BYTES}\nx-goog-if-generation-match:0\n",
-                signedHeaders = "content-type;host;x-goog-content-length-range;x-goog-if-generation-match",
-            ),
-            "the signature must cover the precondition, content type and size range",
+            verifies(destination.uploadUrl, canonicalHeaders = "cache-control:private, no-store\n$rest", signedHeaders = signed),
+            "the signature must cover the precondition, content type, size range and Cache-Control",
         )
+        // A client that swaps in a public Cache-Control no longer matches the signature.
+        assertTrue(!verifies(destination.uploadUrl, canonicalHeaders = "cache-control:${MediaCachePolicy.PUBLIC_RENDITION}\n$rest", signedHeaders = signed))
         // A client that drops the headers no longer matches the signature.
         assertTrue(!verifies(destination.uploadUrl, canonicalHeaders = "host:storage.googleapis.com\n", signedHeaders = "host"))
     }
@@ -165,6 +169,8 @@ class GcsV4SignedUrlFactoryTest {
 
         assertEquals("image/png", destination.uploadHeaders["Content-Type"])
         assertEquals("1,1000", destination.uploadHeaders["x-goog-content-length-range"])
+        // The staging key is never served: no Cache-Control is signed or sent for it.
+        assertEquals(null, destination.uploadHeaders["Cache-Control"])
         // The PUT goes to the private staging key; the row keeps the served key.
         assertTrue(destination.uploadUrl.contains("/pynapli-prod-media/uploads/$assetId?"), destination.uploadUrl)
         assertEquals("uploads/$assetId", destination.uploadObjectKey)

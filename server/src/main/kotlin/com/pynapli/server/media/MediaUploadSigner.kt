@@ -128,12 +128,16 @@ class GcsV4MediaUploadSigner(
         // Create-only: the signed URL lives ~15 minutes, so without this precondition clean bytes
         // could be approved on upload-complete and then overwritten at the same URL with other
         // bytes. GCS answers 412 to a second PUT (TRUST_AND_SAFETY_SPEC "Photo pre-screening").
+        // An unstaged upload (selfie, video) writes the served key directly, so it carries the stored
+        // Cache-Control too (MediaCachePolicy: always private for media/{id}). Staged uploads land on
+        // uploads/{id}, which is never served, and stay as they were.
         val signedHeaders =
-            mapOf(
-                "Content-Type" to spec.contentType,
-                GCS_IF_GENERATION_MATCH_HEADER to "0",
-                GCS_CONTENT_LENGTH_RANGE_HEADER to "1,${spec.maxBytes}",
-            )
+            buildMap {
+                put("Content-Type", spec.contentType)
+                put(GCS_IF_GENERATION_MATCH_HEADER, "0")
+                put(GCS_CONTENT_LENGTH_RANGE_HEADER, "1,${spec.maxBytes}")
+                if (!spec.staged) put("Cache-Control", MediaCachePolicy.forObjectKey(putKey))
+            }
         val signed =
             signedUrlFactory.sign(
                 method = "PUT",
