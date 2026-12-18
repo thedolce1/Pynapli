@@ -32,7 +32,7 @@ The app is a Kotlin Multiplatform + Compose Multiplatform + Ktor social lifestyl
 | [GRID_IMPLEMENTATION_SPEC.md](GRID_IMPLEMENTATION_SPEC.md) | Nearby-profile grid discovery and ranking. |
 | [SWIPE_IMPLEMENTATION_SPEC.md](SWIPE_IMPLEMENTATION_SPEC.md) | Swipe deck, ranking, and offline action queue. |
 | [ACTIVITY_SPEC.md](ACTIVITY_SPEC.md) | Activity generation and feed. |
-| [MESSAGING_SPEC.md](MESSAGING_SPEC.md) | Conversations, delivery vs. moderation status, realtime deltas. |
+| [MESSAGING_SPEC.md](MESSAGING_SPEC.md) | Conversations by origin, partner invites, view-once photos, read/realtime/push rules, inbox UX. |
 | [PLAYING_TONIGHT_SPEC.md](PLAYING_TONIGHT_SPEC.md) | "Playing Tonight" intent and map feature. |
 | [PSYNC_SPEC.md](PSYNC_SPEC.md) | Partner linking / synchronized swipe (Psync). |
 | [FILTERS_SPEC.md](FILTERS_SPEC.md) | Discovery filters. |
