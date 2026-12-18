@@ -71,11 +71,13 @@ right third (the middle third opens the photo viewer), with the pips kept. On Me
 the side panel, with Previous/Next above the profile and the Left/Right arrow keys. Swipe, Activity
 and Messages keep the regular peek.
 
+**Profile peek layout.** Photo first (`profile/ProfileDetailHero.kt`, `ProfileDetailInfo.kt`): a full-width 4:5 hero, capped at 55% of the window height, with name, age, verified, couple-verified, online or last active, and distance on the photo. Under it, in order: bio; "Into" (lifestyle Swap/Room/Other tags, in common first, ten shown then "Show all"); boundaries as one compact row; the linked partner card; and "More about me", collapsed by default (style, relationship, gender and orientation chips, experience, logistics and intent tags). The footer (Message or the Grid composer, Spark, album) stays pinned.
+
 **Profile photo viewer.** Tapping a profile's hero photo opens `profile/ProfilePhotoViewer.kt` through
 `PynapliFullScreenViewer` (design/PynapliSheet.kt): the full window on every size (not a card or side
 panel), black, screen-protected like the profile. Pinch, Ctrl+wheel (trackpad pinch on the web) or a
 double tap zooms 1x-4x; zoomed, a drag pans within the photo; at 1x a swipe changes photo and a
-downward drag closes. Back, Esc and the close button close it; Left/Right change photo; the hero is
+downward drag closes. Back, Esc, the close button and a downward drag at 1x close it; Left/Right change photo; "Photo n of m" with Next, Previous and Close is exposed to screen readers; reduced motion plays no animation; the hero is
 left on the photo the viewer was on. Its one action, Message, does what the profile's Message does
 and is hidden whenever that is hidden or off.
 
