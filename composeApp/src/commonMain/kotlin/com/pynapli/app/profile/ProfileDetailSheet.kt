@@ -27,6 +27,7 @@ import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.PynapliSheetScaffold
+import com.pynapli.app.design.PynapliSheetTokens
 import com.pynapli.app.design.PynapliWideSheetPresentation
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Check
@@ -185,17 +186,20 @@ internal fun ProfileDetailContent(
     var showHideConfirm by remember { mutableStateOf(false) }
     var showReportDialog by remember { mutableStateOf(false) }
     var reportAlbumId by remember { mutableStateOf<String?>(null) }
+    val sidePadding = PynapliSheetTokens.ContentHorizontalPadding
 
     // Present every profile peek (Grid, Swipe, Activity, Messages, hub preview) at one
     // consistent near-full height with primary actions pinned to the bottom edge, so short
     // profiles (or a sheet that opened mid-load) feel the same as rich ones and the buttons
     // never float mid-sheet (the #126 gap). One scaffold = one profile experience everywhere.
     PynapliSheetScaffold(
+        // Zero so the hero photo runs edge to edge; the body below and the footer add it back.
+        horizontalPadding = 0.dp,
         footer =
             if (profile != null && !state.isOwnProfile) {
                 {
                     Column(
-                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        modifier = Modifier.fillMaxWidth().padding(start = sidePadding, end = sidePadding, top = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         when (actionMode) {
@@ -283,63 +287,63 @@ internal fun ProfileDetailContent(
             photosByTap = photosByTap,
             onRemoveFromActivity = onRemoveFromActivity,
         )
-        if (pineappleLike) PineappleLikeSection(note = pineappleNote?.takeIf { it.isNotBlank() })
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = sidePadding),
+            verticalArrangement = Arrangement.spacedBy(PynapliSheetTokens.SectionSpacing),
+        ) {
+            if (pineappleLike) PineappleLikeSection(note = pineappleNote?.takeIf { it.isNotBlank() })
 
-        when {
-            state.isLoading -> {
-                Box(
-                    modifier =
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 20.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
-            }
-
-            state.errorMessage != null -> {
-                Text(
-                    text = state.errorMessage,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-
-            profile != null -> {
-                profile.metInPersonBadgeUi()?.let { badge -> MetInPersonBadgeRow(badge) }
-                ProfileFacts(profileState = state)
-                LinkedPartnerSection(
-                    linkedPartner = profile.linkedPartner,
-                    cardLinkedPartner = card.linkedPartner,
-                    onOpenLinkedPartner = onOpenLinkedPartner,
-                )
-                if (state.isOwnProfile) {
-                    OwnProfilePreviewNote()
-                }
-                state.reportFeedback?.let { feedback ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            when {
+                state.isLoading -> {
+                    Box(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 20.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = feedback,
-                            color = MaterialTheme.colorScheme.primary,
-                            style = MaterialTheme.typography.bodySmall,
-                        )
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                     }
                 }
-                PrivateAlbumPreview(
-                    items = state.privateAlbumItems,
-                    isLoading = state.isLoadingPrivateAlbum,
-                    onReportAlbum = onReportAlbum?.let { { albumId -> reportAlbumId = albumId } },
-                )
+
+                state.errorMessage != null -> {
+                    Text(
+                        text = state.errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
+
+                profile != null -> {
+                    profile.metInPersonBadgeUi()?.let { badge -> MetInPersonBadgeRow(badge) }
+                    ProfileFacts(profileState = state, onOpenLinkedPartner = onOpenLinkedPartner)
+                    if (state.isOwnProfile) {
+                        OwnProfilePreviewNote()
+                    }
+                    state.reportFeedback?.let { feedback ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = feedback,
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                    PrivateAlbumPreview(
+                        items = state.privateAlbumItems,
+                        isLoading = state.isLoadingPrivateAlbum,
+                        onReportAlbum = onReportAlbum?.let { { albumId -> reportAlbumId = albumId } },
+                    )
+                }
             }
         }
     }

@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -35,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -116,252 +119,264 @@ internal fun ProfileHero(
     val pagerState = rememberPagerState(pageCount = { photos.size.coerceAtLeast(1) })
     val photoScope = rememberCoroutineScope()
 
-    Box(
+    // 4:5 portrait at the sheet's full width, capped to a share of the window so the name row and
+    // the top of the next section still show on a short phone.
+    val windowHeight =
+        with(LocalDensity.current) {
+            LocalWindowInfo.current.containerSize.height
+                .toDp()
+        }
+    BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .height(380.dp)
-                .clip(PynapliShape.CardShape)
+                .testTag(ProfileDetailTags.HERO)
                 .background(PynapliPlaceholderGradients.profileHero),
     ) {
-        if (photos.isNotEmpty()) {
-            HorizontalPager(
-                state = pagerState,
-                modifier = Modifier.fillMaxSize(),
-                userScrollEnabled = !photosByTap,
-            ) { page ->
-                AsyncImage(
-                    model =
-                        rememberCachedImageModel(
-                            url = photos[page],
-                            cacheKey = photoKeys.getOrNull(page),
-                            placeholderCacheKey = firstPhotoPlaceholderCacheKey?.takeIf { page == 0 && it != photoKeys.getOrNull(0) },
-                        ),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+        val heroHeight = minOf(maxWidth * HERO_ASPECT_HEIGHT_PER_WIDTH, windowHeight * HERO_MAX_WINDOW_FRACTION)
+        Box(modifier = Modifier.fillMaxWidth().height(heroHeight)) {
+            if (photos.isNotEmpty()) {
+                HorizontalPager(
+                    state = pagerState,
                     modifier = Modifier.fillMaxSize(),
-                )
+                    userScrollEnabled = !photosByTap,
+                ) { page ->
+                    AsyncImage(
+                        model =
+                            rememberCachedImageModel(
+                                url = photos[page],
+                                cacheKey = photoKeys.getOrNull(page),
+                                placeholderCacheKey = firstPhotoPlaceholderCacheKey?.takeIf { page == 0 && it != photoKeys.getOrNull(0) },
+                            ),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
             }
-        }
 
-        // Bottom scrim so the name/meta stay legible over any photo.
-        Box(
-            modifier =
-                Modifier
-                    .matchParentSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, PynapliColors.OverlayScrimSoft, PynapliColors.PhotoGradientBottom),
+            // Bottom scrim so the name/meta stay legible over any photo.
+            Box(
+                modifier =
+                    Modifier
+                        .matchParentSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, PynapliColors.OverlayScrimSoft, PynapliColors.PhotoGradientBottom),
+                            ),
                         ),
-                    ),
-        )
-
-        if (photosByTap && photos.size > 1) {
-            // Under the top-row buttons in z-order, so the star, menu and close keep their taps.
-            Row(modifier = Modifier.matchParentSize().testTag(ProfileDetailTags.PHOTO_TAP_ZONES)) {
-                PhotoTapZone(
-                    label = "Previous photo",
-                    enabled = pagerState.currentPage > 0,
-                    onTap = { photoScope.launch { pagerState.scrollToPage(pagerState.currentPage - 1) } },
-                )
-                PhotoTapZone(
-                    label = "Next photo",
-                    enabled = pagerState.currentPage < photos.lastIndex,
-                    onTap = { photoScope.launch { pagerState.scrollToPage(pagerState.currentPage + 1) } },
-                )
-            }
-        }
-
-        // Carousel pips (only when there is more than one photo).
-        if (photos.size > 1) {
-            Row(
-                modifier =
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                photos.indices.forEach { index ->
-                    Box(
-                        modifier =
-                            Modifier
-                                .weight(1f)
-                                .height(3.dp)
-                                .clip(PynapliShape.PillShape)
-                                .background(
-                                    if (index == pagerState.currentPage) PynapliColors.OnPhotoStroke else PynapliColors.OnPhotoIndicatorInactive,
-                                ),
-                    )
-                }
-            }
-        }
-
-        if (photos.getOrNull(pagerState.currentPage)?.let { it in beingReviewedPhotoUrls } == true) {
-            Text(
-                text = BEING_REVIEWED_LABEL,
-                color = PynapliColors.OnPhotoPrimary,
-                style = MaterialTheme.typography.labelMedium,
-                modifier =
-                    Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = 12.dp, top = 22.dp)
-                        .clip(PynapliShape.PillShape)
-                        .background(PynapliColors.OnPhotoBadgeFill)
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                        .testTag(ProfileDetailTags.BEING_REVIEWED_BADGE),
             )
-        }
 
-        Row(
-            modifier =
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (!isOwnProfile && onToggleFavorite != null) {
-                FavoriteStarButton(favorite = favorite, onToggle = onToggleFavorite)
-            }
-            if (!isOwnProfile) {
-                ProfileOverflowMenu(
-                    onHideClick = onHideClick,
-                    onBlockClick = onBlockClick,
-                    onReportClick = onReportClick,
-                    onInviteProfileLink = onInviteProfileLink,
-                    onRemoveFromActivity = onRemoveFromActivity,
-                )
-            }
-
-            IconButton(
-                onClick = onDismiss,
-                modifier =
-                    Modifier
-                        .size(42.dp)
-                        .clip(CircleShape)
-                        .background(PynapliColors.OverlayScrim)
-                        .handCursor(),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Close profile",
-                    tint = PynapliColors.OnPhotoPrimary,
-                )
-            }
-        }
-
-        Column(
-            modifier =
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .fillMaxWidth()
-                    .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = displayName,
-                    color = PynapliColors.OnPhotoPrimary,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                age?.let { value ->
-                    Text(
-                        text = value.toString(),
-                        color = PynapliColors.OnPhotoSecondary,
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Light,
+            if (photosByTap && photos.size > 1) {
+                // Under the top-row buttons in z-order, so the star, menu and close keep their taps.
+                Row(modifier = Modifier.matchParentSize().testTag(ProfileDetailTags.PHOTO_TAP_ZONES)) {
+                    PhotoTapZone(
+                        label = "Previous photo",
+                        enabled = pagerState.currentPage > 0,
+                        onTap = { photoScope.launch { pagerState.scrollToPage(pagerState.currentPage - 1) } },
                     )
-                }
-                if (verified) {
-                    VerifiedBadge(size = 18.dp)
-                }
-            }
-
-            if (coupleVerified) {
-                // Both linked partners are photo-verified (TRUST_AND_SAFETY_SPEC).
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    modifier = Modifier.semantics(mergeDescendants = true) {},
-                ) {
-                    VerifiedBadge(size = 14.dp, contentDescription = null)
-                    Text(
-                        text = "Verified couple",
-                        color = PynapliColors.OnPhotoPrimary,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
+                    PhotoTapZone(
+                        label = "Next photo",
+                        enabled = pagerState.currentPage < photos.lastIndex,
+                        onTap = { photoScope.launch { pagerState.scrollToPage(pagerState.currentPage + 1) } },
                     )
                 }
             }
 
-            if (online || lastSeen != null || distanceLabel != null || neighborhood != null) {
+            // Carousel pips (only when there is more than one photo).
+            if (photos.size > 1) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .fillMaxWidth()
+                            .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (online) {
+                    photos.indices.forEach { index ->
                         Box(
                             modifier =
                                 Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(PynapliSemantic.Online),
-                        )
-                        Text(
-                            text = "Online",
-                            color = PynapliSemantic.Online,
-                            style = MaterialTheme.typography.bodyMedium,
+                                    .weight(1f)
+                                    .height(3.dp)
+                                    .clip(PynapliShape.PillShape)
+                                    .background(
+                                        if (index == pagerState.currentPage) PynapliColors.OnPhotoStroke else PynapliColors.OnPhotoIndicatorInactive,
+                                    ),
                         )
                     }
-                    lastSeen?.let { label ->
+                }
+            }
+
+            if (photos.getOrNull(pagerState.currentPage)?.let { it in beingReviewedPhotoUrls } == true) {
+                Text(
+                    text = BEING_REVIEWED_LABEL,
+                    color = PynapliColors.OnPhotoPrimary,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier =
+                        Modifier
+                            .align(Alignment.TopStart)
+                            .padding(start = 12.dp, top = 22.dp)
+                            .clip(PynapliShape.PillShape)
+                            .background(PynapliColors.OnPhotoBadgeFill)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .testTag(ProfileDetailTags.BEING_REVIEWED_BADGE),
+                )
+            }
+
+            Row(
+                modifier =
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (!isOwnProfile && onToggleFavorite != null) {
+                    FavoriteStarButton(favorite = favorite, onToggle = onToggleFavorite)
+                }
+                if (!isOwnProfile) {
+                    ProfileOverflowMenu(
+                        onHideClick = onHideClick,
+                        onBlockClick = onBlockClick,
+                        onReportClick = onReportClick,
+                        onInviteProfileLink = onInviteProfileLink,
+                        onRemoveFromActivity = onRemoveFromActivity,
+                    )
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier =
+                        Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(PynapliColors.OverlayScrim)
+                            .handCursor(),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close profile",
+                        tint = PynapliColors.OnPhotoPrimary,
+                    )
+                }
+            }
+
+            Column(
+                modifier =
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = displayName,
+                        color = PynapliColors.OnPhotoPrimary,
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    age?.let { value ->
                         Text(
-                            text = label,
+                            text = value.toString(),
                             color = PynapliColors.OnPhotoSecondary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            modifier = Modifier.testTag(ProfileDetailTags.LAST_SEEN),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Light,
                         )
                     }
-                    var precededBySegment = online || lastSeen != null
-                    distanceLabel?.let {
-                        if (precededBySegment) {
-                            MetaDivider()
-                        }
-                        Text(
-                            text = it,
-                            color = PynapliColors.OnPhotoPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                        )
-                        precededBySegment = true
+                    if (verified) {
+                        VerifiedBadge(size = 18.dp)
                     }
-                    // User-declared neighborhood ("distance · hood · Online"). Self-described,
-                    // never derived from GPS, so it doesn't narrow the person's exact location.
-                    neighborhood?.let { hood ->
-                        if (precededBySegment) {
-                            MetaDivider()
-                        }
+                }
+
+                if (coupleVerified) {
+                    // Both linked partners are photo-verified (TRUST_AND_SAFETY_SPEC).
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.semantics(mergeDescendants = true) {},
+                    ) {
+                        VerifiedBadge(size = 14.dp, contentDescription = null)
                         Text(
-                            text = hood,
+                            text = "Verified couple",
                             color = PynapliColors.OnPhotoPrimary,
-                            style = MaterialTheme.typography.bodyMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
                         )
+                    }
+                }
+
+                if (online || lastSeen != null || distanceLabel != null || neighborhood != null) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        if (online) {
+                            Box(
+                                modifier =
+                                    Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(PynapliSemantic.Online),
+                            )
+                            Text(
+                                text = "Online",
+                                color = PynapliSemantic.Online,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                        }
+                        lastSeen?.let { label ->
+                            Text(
+                                text = label,
+                                color = PynapliColors.OnPhotoSecondary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                modifier = Modifier.testTag(ProfileDetailTags.LAST_SEEN),
+                            )
+                        }
+                        var precededBySegment = online || lastSeen != null
+                        distanceLabel?.let {
+                            if (precededBySegment) {
+                                MetaDivider()
+                            }
+                            Text(
+                                text = it,
+                                color = PynapliColors.OnPhotoPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                            )
+                            precededBySegment = true
+                        }
+                        // User-declared neighborhood ("distance · hood · Online"). Self-described,
+                        // never derived from GPS, so it doesn't narrow the person's exact location.
+                        neighborhood?.let { hood ->
+                            if (precededBySegment) {
+                                MetaDivider()
+                            }
+                            Text(
+                                text = hood,
+                                color = PynapliColors.OnPhotoPrimary,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
+
+private const val HERO_ASPECT_HEIGHT_PER_WIDTH = 1.25f
+private const val HERO_MAX_WINDOW_FRACTION = 0.55f
 
 /** Half of the hero photo: a tap moves one photo back or forward. */
 @Composable
@@ -394,7 +409,14 @@ internal object ProfileDetailTags {
     const val LAST_SEEN = "profile-detail-last-seen"
     const val LIKE_BACK = "profile-detail-like-back"
     const val LIKE_BACK_FEEDBACK = "profile-detail-like-back-feedback"
-    const val LIFESTYLE = "profile-detail-lifestyle"
+    const val HERO = "profile-detail-hero"
+    const val BIO = "profile-detail-bio"
+    const val INTO = "profile-detail-into"
+    const val INTO_SHOW_ALL = "profile-detail-into-show-all"
+    const val BOUNDARIES = "profile-detail-boundaries"
+    const val PARTNER = "profile-detail-partner"
+    const val MORE_ABOUT = "profile-detail-more-about"
+    const val MORE_ABOUT_HEADER = "profile-detail-more-about-header"
     const val IN_COMMON = "profile-detail-in-common"
     const val PARTNER_SUMMARY = "profile-detail-partner-summary"
     const val BEING_REVIEWED_BADGE = "profile-detail-being-reviewed"
