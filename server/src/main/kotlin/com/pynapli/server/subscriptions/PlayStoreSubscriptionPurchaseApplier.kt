@@ -108,7 +108,8 @@ internal class PlayStoreSubscriptionPurchaseApplier(
 internal val ACTIVE_PLAY_STORE_SUBSCRIPTION_STATUSES = setOf("active", "grace")
 
 internal const val PLAY_STATE_ON_HOLD = "SUBSCRIPTION_STATE_ON_HOLD"
-private val UNENDED_INACTIVE_PLAY_STATES = setOf(PLAY_STATE_ON_HOLD, "SUBSCRIPTION_STATE_PAUSED")
+// Also read by the sync query (JdbcSubscriptionPurchaseSql), which re-checks these on the stale cadence.
+internal val UNENDED_INACTIVE_PLAY_STATES = setOf(PLAY_STATE_ON_HOLD, "SUBSCRIPTION_STATE_PAUSED")
 
 private fun VerifiedPlayStoreSubscriptionPurchase.toSubscriptionStatus(now: Instant): String {
     // RT-2 (M2): a revoke wins over the date. Google sets a revoked line item's expiry to the revoke time,
