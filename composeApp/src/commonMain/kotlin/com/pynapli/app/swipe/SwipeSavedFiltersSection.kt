@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -21,6 +20,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliShape
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.VerifiedUser
@@ -113,7 +113,7 @@ internal fun SaveSwipePresetRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        OutlinedTextField(
+        PynapliTextField(
             value = name,
             onValueChange = onNameChange,
             modifier =
@@ -121,7 +121,7 @@ internal fun SaveSwipePresetRow(
                     .weight(1f)
                     .testTag(SwipeFilterTags.SAVE_PRESET_NAME),
             singleLine = true,
-            placeholder = { Text(text = "Name this filter") },
+            placeholder = "Name this filter",
         )
         Button(
             onClick = onSave,

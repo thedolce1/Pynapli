@@ -19,7 +19,7 @@ Token **values** live in code, not here:
   lavender, and `MaterialTheme.shapes` is built from `PynapliShape`.
 - Spacing, layout, widths, header, shapes, sheets, motion, grid tile and swipe card:
   `design/PynapliDimens.kt` (`PynapliSpacing`, `PynapliLayout`, `PynapliContentWidth`,
-  `PynapliHeaderTokens`, `PynapliButtonTokens`, `PynapliShape`, `PynapliSheetTokens`,
+  `PynapliHeaderTokens`, `PynapliButtonTokens`, `PynapliTextFieldTokens`, `PynapliShape`, `PynapliSheetTokens`,
   `PynapliMotion`, `GridTileTokens`, `SwipeCardTokens`).
 - Type: the Material `Typography` in `design/PynapliTheme.kt` is the **only** type scale (UI-2
   deleted the parallel `PynapliType` sizes). Use `MaterialTheme.typography.<role>`; a call site may
@@ -54,7 +54,7 @@ Rules:
   Surface `#1A1221`, SurfaceRaised `#201727`, SurfacePressed `#25192E`, BorderSoft `#231A2B`, Border
   `#2D2236`. Control tokens sit outside the text ladder: `ControlTrack` `#44344F` (inactive slider
   and switch tracks, selected filter chip, nav indicator; not a TextTertiary surface), `Outline`
-  `#74647E` (text-field borders, unchecked checkbox/switch, the `PynapliButton` Secondary border;
+  `#74647E` (stock text-field borders and the hovered `PynapliTextField` border, unchecked checkbox/switch, the `PynapliButton` Secondary border;
   3.5:1 on bg) and `OutlineSubtle` `#5A4A64` (the `outlineVariant` role: stock OutlinedButton until
   migrated, FilterChip borders; 2.3:1 on bg). SurfacePressed is the ceiling: `TextTertiary` is 4.51:1 on it, so no text surface may
   be lighter. Warning `#FFA23A` stays (CIEDE2000 ΔE 8.5 from honey, hue 32° vs 38°: pair it with an
@@ -257,6 +257,56 @@ success is `SuccessContainer` with `SuccessBorder`; text is `bodyMedium` `TextPr
 anywhere calls `onDismiss`. Use it for results that must stay until read; use a
 toast for ones that can leave on their own.
 
+## Text fields
+
+`design/PynapliTextField.kt` (slice UI-5, SYS-9, PROF-12) is the app's one text input; feature code
+never calls Material `OutlinedTextField` / `TextField`.
+
+- **API:** `PynapliTextField(value, onValueChange, modifier, label, placeholder, supportingText,
+  errorText, isError, counter, leadingIcon, trailingIcon, enabled, readOnly, singleLine, minLines,
+  maxLines, visualTransformation, keyboardOptions, keyboardActions, focusRequester, interactionSource)`
+  and `PynapliPasswordTextField(...)` for passwords.
+- **Look** (`PynapliTextFieldTokens`): the label sits **above** the field in `labelMedium`
+  `TextSecondary` (never a floating label). The field is a filled `CardShape` box at least 48dp tall,
+  `SurfaceRaised` on the background, sheets and Surface cards and `Black` inside a `PynapliDialog`
+  (whose card is already `SurfaceRaised`). Its 1dp border is `Outline` idle, `TextTertiary` hovered,
+  `Accent` focused and `Danger` in error; error wins over focus. Text is `bodyLarge` `TextPrimary`,
+  the placeholder `TextTertiary`, the cursor `Accent`, the selection an accent tint
+  (`SELECTION_ALPHA`, the only alpha a field uses).
+- **Idle edge (UI-5 decision, measured):** the fill alone barely separates a field from what's behind
+  it (SurfaceRaised is 1.09:1 on bg, 1.05:1 on Surface; the Black well in a dialog 1.09:1) and
+  `BorderSoft` would add almost nothing (1.03-1.13:1), so the idle edge is `Outline` (3.5:1 on bg,
+  3.2:1 on SurfaceRaised), meeting WCAG 1.4.11's 3:1 for the boundary that identifies the control.
+  Hover brightens it to `TextTertiary` (4.7-5.1:1), focus is `Accent` (9.5:1+) and error `Danger`
+  (5.3:1+). A disabled field keeps the quiet `BorderSoft` edge (inactive controls are exempt).
+- **Under the field:** one `bodySmall` row. The supporting text is `TextSecondary`; in error the
+  error text (or the supporting text) is `Danger` with a small error icon in front, so an error is
+  never colour alone. A caller-formatted `counter` ("12/30") sits right-aligned and turns `Danger`
+  in error; the state holder still owns the limit.
+- **Disabled** (`enabled = false`) swaps label, text, icons and supporting text to `TextTertiary` and
+  the border to `BorderSoft`, and ignores input. `readOnly` keeps the normal look and focus but
+  ignores edits (the Edit profile birthdate is read-only under a tap overlay that opens the picker).
+- **One node.** The label, box and supporting row are drawn in the `BasicTextField` decoration box,
+  so the component is a single text-field node, exactly like the stock fields it replaced: the
+  caller's `modifier` lands on it (`weight`, `fillMaxWidth`, `testTag`, `focusRequester`, key
+  handlers, the autofill hint `Modifier.autofillContentType(...)`), the label merges in as the
+  field's accessible name, a tap on the label focuses the field, and `isError` sets the `error()`
+  semantics with the error text. The Android QA scripts find fields by their label text and the web
+  QA scan by the text cursor; both are expected to keep working with the label above the box (the
+  label is inside the field's bounds, and fields stay more than the scan's 8px step apart), not yet
+  confirmed by a QA run.
+- **Input path:** the `value: String` `BasicTextField`, the same one the stock fields used, so IME
+  actions, hardware Enter, paste, autofill (Email, Password, NewPassword, SmsOtpCode, birth date
+  parts) and the Wasm text input behave as before.
+- **Passwords:** `PynapliPasswordTextField` masks with `PasswordVisualTransformation` (the node
+  carries the password semantics), shows the show/hide toggle ("Show password" / "Hide password",
+  hand cursor) and defaults to the password keyboard. Visibility is remembered per field, or hoisted
+  with `passwordVisible` / `onPasswordVisibleChange` when one toggle drives several fields.
+- **Not yet migrated:** the chat composer (its own pill variant in UI-18) and the Tonight, Safety and
+  Venue forms (UI-22). `scripts/check-compose-tokens.ps1` prints a warn-only list of material3
+  `OutlinedTextField` / `TextField` calls outside `design/`; it never changes the exit code until
+  UI-32.
+
 ## Sign-in provider buttons
 
 "Continue with Google" and "Continue with Apple" (`design/PynapliSocialButtons.kt`) follow the
@@ -370,6 +420,7 @@ with `animateItem` on a hide's backfill and a filter answer, and jump in place u
 - [x] Avatar opens the profile hub; unified header system (`PynapliScreenHeader.kt`).
 - [x] Every modal goes through `PynapliSheet.kt`; every dialog through `PynapliDialog` / `PynapliConfirmDialog`, every popup menu through `PynapliMenu` (UI-4).
 - [x] One app-wide toast (`PynapliToast.kt`) and one inline message band (`PynapliMessageBand.kt`) (UI-4).
+- [ ] Partial: one text input (`PynapliTextField.kt`, UI-5) on auth, onboarding, profile hub, saved filters, Swipe, the profile composer, Travel and Hide from people you know; the chat composer (UI-18) and Tonight/Safety/Venue forms (UI-22) still use the stock field.
 - [ ] Partial: per-tab state is retained in state holders; full navigation regression coverage is
   missing.
 - [ ] Partial: deep-link commands are held in `AppDeepLinkStateHolder` until consumed, so they

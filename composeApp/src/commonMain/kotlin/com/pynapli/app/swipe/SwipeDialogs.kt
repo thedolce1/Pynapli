@@ -12,7 +12,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,17 +20,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliButtonStyle
 import com.pynapli.app.design.PynapliDialog
-import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.PynapliSheetActionRow
 import com.pynapli.app.design.PynapliSheetColumn
 import com.pynapli.app.design.PynapliSheetTitle
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Person
@@ -156,23 +154,16 @@ internal fun PineappleLikeSheet(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                OutlinedTextField(
+                PynapliTextField(
                     value = noteText,
                     onValueChange = onNoteTextChanged,
                     enabled = !isSubmitting,
-                    placeholder = { Text("Add a note (optional)") },
-                    isError = !noteFits,
+                    placeholder = "Add a note (optional)",
+                    // Counted trimmed, like the server's limit; over it the field turns red with a reason.
+                    counter = "${trimmed.length}/${PineappleLikeNote.MAX_LENGTH}",
+                    errorText = if (noteFits) null else "Keep it to ${PineappleLikeNote.MAX_LENGTH} characters.",
                     maxLines = 4,
-                    singleLine = false,
-                    shape = PynapliShape.CardShape,
                     modifier = Modifier.fillMaxWidth().testTag(SwipeTestTags.PINEAPPLE_LIKE_NOTE_FIELD),
-                )
-                Text(
-                    text = "${trimmed.length}/${PineappleLikeNote.MAX_LENGTH}",
-                    color = if (noteFits) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelSmall,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.fillMaxWidth(),
                 )
             }
             PynapliSheetActionRow {

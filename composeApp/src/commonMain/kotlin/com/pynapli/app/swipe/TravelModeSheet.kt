@@ -16,7 +16,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -42,6 +41,7 @@ import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.PynapliSheetActionRow
 import com.pynapli.app.design.PynapliSheetColumn
 import com.pynapli.app.design.PynapliSheetTitle
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Lock
@@ -239,14 +239,14 @@ private fun TravelPickerBody(
                 onMovePin = onMovePin,
             )
         }
-        OutlinedTextField(
+        PynapliTextField(
             value = state.searchQuery,
             onValueChange = onSearchQueryChange,
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .testTag(TravelModeTags.SEARCH_FIELD),
-            placeholder = { Text(text = "City, neighbourhood, ZIP or postal code") },
+            placeholder = "City, neighbourhood, ZIP or postal code",
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Filled.Search,

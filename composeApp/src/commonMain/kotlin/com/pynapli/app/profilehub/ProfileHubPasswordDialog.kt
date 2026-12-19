@@ -3,7 +3,6 @@ package com.pynapli.app.profilehub
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -11,14 +10,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import com.pynapli.app.auth.autofillContentType
 import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliButtonStyle
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliDialog
-import com.pynapli.app.design.PynapliPasswordVisibilityToggle
+import com.pynapli.app.design.PynapliPasswordTextField
 import com.pynapli.shared.auth.PasswordRules
 
 /** Current password + new password (twice). Server errors (wrong current password) show inline. */
@@ -33,7 +32,6 @@ internal fun ChangePasswordDialog(
     var new by remember { mutableStateOf("") }
     var repeat by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
-    val transformation = if (visible) VisualTransformation.None else PasswordVisualTransformation()
 
     val hint =
         when {
@@ -67,21 +65,22 @@ internal fun ChangePasswordDialog(
             )
         },
     ) {
+        // Password managers fill the current password and offer to save the new one.
         listOf(
-            Triple("Current password", current) { value: String -> current = value },
-            Triple("New password", new) { value: String -> new = value },
-            Triple("Repeat new password", repeat) { value: String -> repeat = value },
-        ).forEach { (label, value, onChange) ->
-            OutlinedTextField(
+            PasswordFieldSpec("Current password", current, ContentType.Password) { value -> current = value },
+            PasswordFieldSpec("New password", new, ContentType.NewPassword) { value -> new = value },
+            PasswordFieldSpec("Repeat new password", repeat, ContentType.NewPassword) { value -> repeat = value },
+        ).forEach { (label, value, contentType, onChange) ->
+            // One show/hide state for all three, so a member checking what they typed sees every field.
+            PynapliPasswordTextField(
                 value = value,
                 onValueChange = onChange,
-                label = { Text(label) },
-                singleLine = true,
+                label = label,
                 enabled = !isSaving,
-                visualTransformation = transformation,
-                trailingIcon = { PynapliPasswordVisibilityToggle(visible = visible) { visible = !visible } },
+                passwordVisible = visible,
+                onPasswordVisibleChange = { visible = it },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().autofillContentType(contentType),
             )
         }
         (hint ?: errorMessage)?.let { message ->
@@ -93,3 +92,10 @@ internal fun ChangePasswordDialog(
         }
     }
 }
+
+private data class PasswordFieldSpec(
+    val label: String,
+    val value: String,
+    val contentType: ContentType,
+    val onChange: (String) -> Unit,
+)

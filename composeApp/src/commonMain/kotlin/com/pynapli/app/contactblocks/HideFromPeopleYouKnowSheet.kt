@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliSheetColumn
 import com.pynapli.app.design.PynapliSheetTitle
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 import kotlinx.coroutines.launch
 
@@ -81,10 +81,10 @@ fun HideFromPeopleYouKnowSheet(
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            OutlinedTextField(
+            PynapliTextField(
                 value = address,
                 onValueChange = { address = it },
-                label = { Text(if (mode == EntryMode.Add) "Email address" else "Email address to remove") },
+                label = if (mode == EntryMode.Add) "Email address" else "Email address to remove",
                 singleLine = true,
                 enabled = !state.isSaving,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Done),
