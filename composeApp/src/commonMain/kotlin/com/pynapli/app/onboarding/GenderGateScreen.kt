@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,9 +15,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.PynapliMaxWidthColumn
-import com.pynapli.app.design.handCursor
 
 /**
  * The existing-member "Pick your gender" screen (S2-4c), driven by [GenderGateStateHolder]. Full
@@ -84,20 +82,13 @@ fun GenderGateScreen(
             )
         }
         Spacer(modifier = Modifier.height(20.dp))
-        Button(
+        // The loading state keeps the button's size while the request runs (ONB-3).
+        PynapliButton(
+            text = "Continue",
             onClick = onContinue,
+            modifier = Modifier.fillMaxWidth(),
             enabled = state.canContinue,
-            modifier = Modifier.fillMaxWidth().handCursor(enabled = state.canContinue),
-        ) {
-            if (state.isSubmitting) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.padding(vertical = 2.dp),
-                )
-            } else {
-                Text("Continue")
-            }
-        }
+            isLoading = state.isSubmitting,
+        )
     }
 }

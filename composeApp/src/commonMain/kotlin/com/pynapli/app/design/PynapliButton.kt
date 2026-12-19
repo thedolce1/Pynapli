@@ -127,7 +127,10 @@ fun PynapliButton(
                     role = Role.Button,
                     onClick = onClick,
                 ).semantics { if (isLoading) stateDescription = PYNAPLI_BUTTON_LOADING_STATE }
-                .padding(horizontal = if (textOnly) PynapliButtonTokens.TextHorizontalPadding else size.horizontalPadding()),
+                .padding(
+                    horizontal = if (textOnly) PynapliButtonTokens.TextHorizontalPadding else size.horizontalPadding(),
+                    vertical = PynapliButtonTokens.VerticalPadding,
+                ),
         contentAlignment = Alignment.Center,
     ) {
         Row(

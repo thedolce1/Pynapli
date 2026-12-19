@@ -83,6 +83,7 @@ object PynapliButtonTokens {
     val LargeHorizontalPadding = 20.dp
     val CompactHorizontalPadding = 14.dp
     val TextHorizontalPadding = 12.dp // Text/Dismissive: no container, so less inset
+    val VerticalPadding = 8.dp // keeps a wrapped or large-font label off the pill's curved edge; 18sp line + 16 < 36
     val BorderWidth = 1.dp
     val IconSize = 18.dp
     val IconGap = 8.dp

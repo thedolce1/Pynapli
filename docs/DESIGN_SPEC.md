@@ -149,8 +149,8 @@ are `PynapliPill`; the provider sign-in buttons are `PynapliSocialButton` (below
   border, is 5.15:1 and was not needed. A filled red reads as unmistakably final, which is the job.
 - **Sizes** (`PynapliButtonTokens`): Large is 48dp tall (the height of `PynapliSocialButton`) with
   20dp side padding, for full-width and stand-alone calls to action. Compact is 36dp tall with 14dp
-  side padding, for rows, dialogs and floating cards. Both are minimum heights, so a label still fits
-  at large font scales. Compact still reserves the 48dp touch target
+  side padding, for rows, dialogs and floating cards. Both are minimum heights with 8dp vertical
+  padding, so a wrapped or large-font label grows the pill instead of clipping on its curved edge. Compact still reserves the 48dp touch target
   (`minimumInteractiveComponentSize`), so a 36dp button is never a 36dp target.
 - **Loading** (`isLoading`): a 20dp spinner with a 2dp stroke takes the label's place in a short
   cross-fade (instant under reduced motion). The label stays laid out, invisible, so the button keeps
