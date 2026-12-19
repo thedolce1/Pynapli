@@ -70,8 +70,7 @@ private val OnPhotoCaptionShadowStyle =
 // A style passed to Text replaces the theme's, so the brand family (Manrope, UI-2) is added back here;
 // sizes and weights stay per call site and the line height stays the font's own, as before.
 @Composable
-private fun onPhotoCaptionStyle(): TextStyle =
-    OnPhotoCaptionShadowStyle.copy(fontFamily = MaterialTheme.typography.labelMedium.fontFamily)
+private fun onPhotoCaptionStyle(): TextStyle = OnPhotoCaptionShadowStyle.copy(fontFamily = MaterialTheme.typography.labelMedium.fontFamily)
 
 @Composable
 internal fun GridProfileTile(
