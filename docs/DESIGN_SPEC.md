@@ -129,7 +129,8 @@ and is hidden whenever that is hidden or off.
 `PynapliButton(text, onClick, modifier, style, size, enabled, isLoading, leadingIcon)`, not Material
 `Button` / `TextButton` / `OutlinedButton`; call sites outside `design/` migrate surface by surface
 (UI-24 auth and onboarding, the other surface slices, UI-32 for the rest). Filter and toggle chips
-are `PynapliPill`; the provider sign-in buttons are `PynapliSocialButton` (below).
+are `PynapliPill` (toggle semantics: "Controls"); the provider sign-in buttons are `PynapliSocialButton` (below).
+A Primary press gives a light haptic tick (UI-6).
 
 - **One primary per surface.** Honey gold is the single most important action, nothing else. Every
   other action on the surface is Secondary, Text or Dismissive, so a gold Cancel or a gold "Manage
@@ -307,6 +308,67 @@ never calls Material `OutlinedTextField` / `TextField`.
   `OutlinedTextField` / `TextField` calls outside `design/`; it never changes the exit code until
   UI-32.
 
+## Controls
+
+`design/PynapliControls.kt` (slice UI-6, SYS-10, SYS-22) holds the app's switch, checkbox and sliders;
+toggle chips are `PynapliPill` with a `selectionRole`. Feature code never calls Material `Switch`,
+`Checkbox`, `RadioButton`, `Slider`, `RangeSlider` or `FilterChip`.
+
+- **API:** `PynapliSwitch(checked, onCheckedChange, modifier, enabled, interactionSource)`,
+  `PynapliCheckbox(checked, onCheckedChange, modifier, enabled, interactionSource)`,
+  `PynapliCheckboxRow(label, checked, onCheckedChange, modifier, enabled)`,
+  `PynapliSlider(value, onValueChange, modifier, valueRange, steps, enabled, title, valueLabel,
+  onValueChangeFinished)` and `PynapliRangeSlider(...)` with the same shape; `PynapliPill` gains
+  `enabled`, `selectionRole` and `hapticFeedback`. Sizes are `PynapliControlTokens`.
+- **Switch:** a 52x32dp pill track, thumb 16dp off and 24dp on. Unchecked: `TextTertiary` thumb on a
+  `SurfacePressed` track with a 2dp `Outline` edge; checked: `TextInverse` thumb on an `Accent` track.
+  The thumb slides and grows over `PynapliMotion.FAST`, and jumps under reduced motion. With
+  `onCheckedChange` it is its own `Role.Switch` toggle with a 48dp target; with `null` it only draws,
+  for a row that is itself `toggleable(role = Role.Switch)` (the Profile hub privacy rows, so the
+  label and the on/off state are one screen-reader stop).
+- **Checkbox:** an 18dp `SmallShape` box with a 2dp `Outline` edge; checked is an `Accent` fill with a
+  `TextInverse` check. `PynapliCheckboxRow` makes the label part of the one `Role.Checkbox` toggle,
+  so a tap on the words ticks it; the caller's testTag lands on that node.
+- **Sliders:** Material's slider underneath (step snapping, keyboard, range semantics, `SetProgress`),
+  drawn as a 4dp track (`ControlTrack` inactive, `Accent` active, no tick dots) and a round 20dp
+  `Accent` thumb. `steps` counts the stops between the ends, as in Material. `title` / `valueLabel`
+  form the row above the track; the value stays a visible text ("Within 50 km") and is the single
+  slider's screen-reader state, so TalkBack reads the step, not a percentage. The range slider's
+  two thumbs keep Material's own per-thumb values.
+- **Toggle chips:** `PynapliPill(selectionRole = Role.Checkbox)` for multi-select,
+  `Role.RadioButton` inside a `Modifier.selectableGroup()` row for one-of. The pill is then
+  `selectable`, so the selected state reaches screen readers and uiautomator. Without a role the
+  pill stays a plain action (Upgrade, Filters, Turn off). `enabled = false` draws a `Border` edge and a
+  `TextTertiary` label and ignores taps (the Swipe dealbreaker Lock before its filter is set).
+- **States:** hover, focus and press (or drag) draw a 40dp halo behind the thumb or box at the button
+  state-layer strengths (8 / 10 / 10%), the only alpha a control uses. Disabled swaps tokens:
+  a `Border` edge, `ControlTrack` fills, `TextTertiary` thumb or check. Every control carries the
+  hand cursor while enabled.
+- **Contrast (measured from the tokens, WCAG relative luminance)** on the three surfaces controls sit
+  on, `Black` (sheets) / `Surface` (Profile hub cards) / `SurfaceRaised` (dialogs):
+  - unchecked switch and checkbox edge `Outline`: **3.48 / 3.36 / 3.19:1** (WCAG 1.4.11 3:1);
+    the plan's `Border` (1.25 / 1.21 / 1.15:1) fails, so it is not used for an enabled edge;
+  - unchecked thumb `TextTertiary` on the `SurfacePressed` track: **4.51:1**;
+  - checked track, checkbox fill, slider thumb and active track `Accent`: **10.42 / 10.04 / 9.54:1**;
+    `TextInverse` on `Accent` (checked thumb, check): **10.9:1**;
+  - inactive slider track `ControlTrack`: **1.67 / 1.61 / 1.52:1**. No dark-ladder token reaches 3:1
+    for a track without competing with the thumb, so the thumb and active track carry the
+    identification and the value (`Accent` 9.5:1+, and 6.26:1 against `ControlTrack`);
+  - chip labels: idle `TextSecondary` **7.47 / 7.20 / 6.84:1**, selected `Accent` on its 8% accent
+    fill **9.17 / 8.71 / 8.18:1**, disabled `TextTertiary` **5.11 / 4.92 / 4.68:1**. The idle chip's
+    hairline `Border` edge is not what identifies it (its text does); the selected state adds an
+    `Accent` edge (10.4:1) and, on the Grid quick row, a check.
+- **Haptics** (`PynapliHaptics.toggle` / `press` / `confirm`, no-ops by default, so silent on the web
+  and the desktop shell): a light tick when a switch, checkbox or toggle chip changes (not on
+  re-tapping the chosen one-of chip), a tick on a `PynapliButton` Primary press, and a confirm on
+  message send (Spark gets the press tick: it waits on the server and can be refused). The long Grid and Swipe filter sheets' chips pass `hapticFeedback = false`;
+  their dealbreaker Lock still ticks. Android follows the system touch-feedback setting (TOGGLE_ON/OFF
+  from API 34, CLOCK_TICK below); iOS uses Compose's ToggleOn/Off, SegmentTick and Confirm.
+- **Guard:** `scripts/check-compose-tokens.ps1` prints a warn-only list of material3 `Switch`,
+  `Checkbox`, `TriStateCheckbox`, `RadioButton`, `Slider`, `RangeSlider`, `FilterChip`,
+  `ElevatedFilterChip` and `InputChip` calls outside `design/`. UI-6 migrated every one, so it
+  should print nothing; it never changes the exit code until UI-32.
+
 ## Sign-in provider buttons
 
 "Continue with Google" and "Continue with Apple" (`design/PynapliSocialButtons.kt`) follow the
@@ -389,7 +451,7 @@ with `animateItem` on a hide's backfill and a filter answer, and jump in place u
   sizes; dynamic text size must not cause overlap.
 - Destructive actions require confirmation (`design/PynapliConfirmDialog.kt`, the Destructive
   confirm on top, Cancel below). Important actions get
-  haptic feedback where the platform supports it.
+  haptic feedback where the platform supports it (the component haptics: "Controls").
 - Background refresh never moves cards or jumps the user to the top: a quiet Grid refresh updates
   presence in place and holds new people behind a "New people nearby" pill (no number). Applying a new order (the
   pill, pull-to-refresh, the wide-window Refresh button) returns to the top. No full-screen spinner
@@ -418,7 +480,7 @@ with `animateItem` on a hide's backfill and a filter answer, and jump in place u
 - [x] Activity rows support gating.
 - [x] Message bubbles support consent-tap media reveal (`POST /v1/messages/{id}/reveal`) and view-once photos (MC-VO: a compact tile, never sized from the photo; the full-screen secure `PynapliSheet` viewer with a 10-second countdown opens through `POST /v1/messages/{id}/view-once/open`).
 - [x] Avatar opens the profile hub; unified header system (`PynapliScreenHeader.kt`).
-- [x] Every modal goes through `PynapliSheet.kt`; every dialog through `PynapliDialog` / `PynapliConfirmDialog`, every popup menu through `PynapliMenu` (UI-4).
+- [x] Every modal goes through `PynapliSheet.kt`; every dialog through `PynapliDialog` / `PynapliConfirmDialog`, every popup menu through `PynapliMenu` (UI-4). Every switch, checkbox and slider through `PynapliControls.kt`, and the Grid and Swipe filter sheets, Tonight, Safety and view-once toggle chips through `PynapliPill` with a `selectionRole` (UI-6); the remaining toggle pills (Activity tabs, Tonight map/list and intent, venue kinds, check-in delays, Psync deck size, gender and profile-edit chips) get their roles in their surface slices.
 - [x] One app-wide toast (`PynapliToast.kt`) and one inline message band (`PynapliMessageBand.kt`) (UI-4).
 - [ ] Partial: one text input (`PynapliTextField.kt`, UI-5) on auth, onboarding, profile hub, saved filters, Swipe, the profile composer, Travel and Hide from people you know; the chat composer (UI-18) and Tonight/Safety/Venue forms (UI-22) still use the stock field.
 - [ ] Partial: per-tab state is retained in state holders; full navigation regression coverage is

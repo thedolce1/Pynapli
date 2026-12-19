@@ -33,6 +33,7 @@ import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.automirrored.filled.Send
 import com.pynapli.app.design.icons.filled.Image
+import com.pynapli.app.design.rememberPynapliHaptics
 import com.pynapli.shared.network.dto.MESSAGE_BODY_MAX_LENGTH
 
 @Composable
@@ -104,6 +105,12 @@ internal fun Composer(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         }
+    // UI-6: a firm confirm as a message goes out (silent on the web and desktop, where Enter sends).
+    val haptics = rememberPynapliHaptics()
+    val send = {
+        haptics.confirm()
+        onSend()
+    }
     // MC-6 (M31): a send shows as a pending bubble in the thread, so the button never spins or locks.
     val sendButtonActive = canSend
     val sendButtonColor =
@@ -172,7 +179,7 @@ internal fun Composer(
                             if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                             when {
                                 (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed -> {
-                                    if (canSend) onSend()
+                                    if (canSend) send()
                                     // Consumed either way so a bare Enter never inserts a
                                     // stray newline into an empty/over-limit draft.
                                     true
@@ -189,7 +196,7 @@ internal fun Composer(
                 maxLines = 4,
             )
             IconButton(
-                onClick = onSend,
+                onClick = send,
                 enabled = canSend,
                 modifier =
                     Modifier

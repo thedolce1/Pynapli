@@ -6,16 +6,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.pynapli.app.design.PynapliRangeSlider
+import com.pynapli.app.design.PynapliSlider
 import com.pynapli.app.design.handCursor
 import com.pynapli.shared.distance.DiscoveryRadiusSteps
 import com.pynapli.shared.profile.ProfileTaxonomies
@@ -32,21 +34,14 @@ internal fun DistanceSection(
     onChange: (Int) -> Unit,
 ) {
     val steps = DiscoveryRadiusSteps.METERS
-    Column {
-        Text(
-            text = distanceRadiusLabel(radiusMeters),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Slider(
-            value = DiscoveryRadiusSteps.indexOf(GridFilters.snapRadius(radiusMeters)).toFloat(),
-            onValueChange = { value -> onChange(radiusForSliderPosition(value)) },
-            valueRange = 0f..(steps.size - 1).toFloat(),
-            // Material counts the stops between the two ends.
-            steps = steps.size - 2,
-            modifier = Modifier.handCursor(),
-        )
-    }
+    PynapliSlider(
+        value = DiscoveryRadiusSteps.indexOf(GridFilters.snapRadius(radiusMeters)).toFloat(),
+        onValueChange = { value -> onChange(radiusForSliderPosition(value)) },
+        valueRange = 0f..(steps.size - 1).toFloat(),
+        // Material counts the stops between the two ends.
+        steps = steps.size - 2,
+        valueLabel = distanceRadiusLabel(radiusMeters),
+    )
 }
 
 /** "Within 25 km": the server's step for [radiusMeters] (whole km; every step is a whole km). */
@@ -67,27 +62,20 @@ internal fun AgeSection(
     val lo = (minimumAge ?: GridFilters.MIN_FILTER_AGE).coerceAtLeast(GridFilters.MIN_FILTER_AGE)
     val hi = (maximumAge ?: GridFilters.MAX_FILTER_AGE).coerceAtMost(GridFilters.MAX_FILTER_AGE)
     val isUnbounded = minimumAge == null && maximumAge == null
-    Column {
-        Text(
-            text = if (isUnbounded) "Any age" else "$lo – $hi",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        RangeSlider(
-            value = lo.toFloat()..hi.toFloat(),
-            onValueChange = { range ->
-                val newLo = range.start.toInt()
-                val newHi = range.endInclusive.toInt()
-                if (newLo == GridFilters.MIN_FILTER_AGE && newHi == GridFilters.MAX_FILTER_AGE) {
-                    onChange(null, null)
-                } else {
-                    onChange(newLo, newHi)
-                }
-            },
-            valueRange = GridFilters.MIN_FILTER_AGE.toFloat()..GridFilters.MAX_FILTER_AGE.toFloat(),
-            modifier = Modifier.handCursor(),
-        )
-    }
+    PynapliRangeSlider(
+        value = lo.toFloat()..hi.toFloat(),
+        onValueChange = { range ->
+            val newLo = range.start.toInt()
+            val newHi = range.endInclusive.toInt()
+            if (newLo == GridFilters.MIN_FILTER_AGE && newHi == GridFilters.MAX_FILTER_AGE) {
+                onChange(null, null)
+            } else {
+                onChange(newLo, newHi)
+            }
+        },
+        valueRange = GridFilters.MIN_FILTER_AGE.toFloat()..GridFilters.MAX_FILTER_AGE.toFloat(),
+        valueLabel = if (isUnbounded) "Any age" else "$lo – $hi",
+    )
 }
 
 @Composable
@@ -261,12 +249,17 @@ internal fun LifestyleMatchModeRow(
     onChange: (Boolean) -> Unit,
 ) {
     FlowRow(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SheetToggleChip(label = "Any", active = !matchAll, onClick = { onChange(false) })
-        SheetToggleChip(label = "All of (up to ${GridFilters.MAX_LIFESTYLE_ALL_OF})", active = matchAll, onClick = { onChange(true) })
+        SheetToggleChip(label = "Any", active = !matchAll, role = Role.RadioButton, onClick = { onChange(false) })
+        SheetToggleChip(
+            label = "All of (up to ${GridFilters.MAX_LIFESTYLE_ALL_OF})",
+            active = matchAll,
+            role = Role.RadioButton,
+            onClick = { onChange(true) },
+        )
     }
 }
 

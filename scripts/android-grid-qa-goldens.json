@@ -46,6 +46,7 @@
         "Singles",
         "Linked"
       ],
+      "_accentNote": "UI-6 (2026-12-19): the Pynapli sliders draw a 4dp track, not Material's 16dp one, so floors moved: minAccentYellowRatio 0.004 -> 0.002 (measured 0.0031, was 0.018), minNonBlackRatio 0.04 -> 0.02 (measured 0.029, was 0.048).",
       "_note": "Trust and its chips (Photo verified / Age verified) are deliberately NOT here: they render past the fold at sheet open now that Who/Gender/Orientation exist, so this stage can only assert what is actually on screen. The script asserts them after Scroll-SheetToText 'Trust' instead \u2014 coverage moved, not dropped.",
       "forbiddenTexts": [
         "Illegal input",
@@ -57,8 +58,8 @@
         "minHeight": 1280,
         "minDarkRatio": 0.55,
         "maxBrightRatio": 0.16,
-        "minNonBlackRatio": 0.04,
-        "minAccentYellowRatio": 0.004,
+        "minNonBlackRatio": 0.02,
+        "minAccentYellowRatio": 0.002,
         "minColorBucketCount": 8
       }
     },

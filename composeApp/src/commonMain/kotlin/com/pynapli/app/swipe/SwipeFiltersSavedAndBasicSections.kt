@@ -7,12 +7,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliSheetTokens
@@ -209,19 +211,23 @@ internal fun SwipeMatchModeSection(
 ) {
     SectionTitle(SWIPE_MATCH_MODE_TITLE)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().selectableGroup(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         PynapliPill(
             text = SWIPE_MATCHES_YOU_LABEL,
             selected = !showEveryone,
             onClick = { onChange(false) },
+            selectionRole = Role.RadioButton,
+            hapticFeedback = false,
             modifier = Modifier.wideChipHeight().testTag(SwipeFilterTags.MATCHES_YOU),
         )
         PynapliPill(
             text = SWIPE_EVERYONE_LABEL,
             selected = showEveryone,
             onClick = { onChange(true) },
+            selectionRole = Role.RadioButton,
+            hapticFeedback = false,
             modifier = Modifier.wideChipHeight().testTag(SwipeFilterTags.EVERYONE),
         )
     }

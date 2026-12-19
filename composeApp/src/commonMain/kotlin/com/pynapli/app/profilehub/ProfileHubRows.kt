@@ -1,8 +1,10 @@
 package com.pynapli.app.profilehub
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,24 +13,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliMessageBand
 import com.pynapli.app.design.PynapliShape
+import com.pynapli.app.design.PynapliSwitch
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.ChevronRight
+import com.pynapli.app.design.rememberPynapliHaptics
 
 /** The Profile hub's name for [PynapliMessageBand] (promoted to design/ in UI-4); new code calls that directly. */
 @Composable
@@ -134,13 +140,25 @@ internal fun PrivacyToggleRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
+    val haptics = rememberPynapliHaptics()
+    val interactionSource = remember { MutableInteractionSource() }
+    // UI-6: the whole row is the switch (Role.Switch, so screen readers and uiautomator hear its on/off
+    // state with the label); the PynapliSwitch only draws, sharing the row's hover/press halo.
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
                 .handCursor()
-                .clickable { onCheckedChange(!checked) }
-                .padding(horizontal = 12.dp, vertical = 13.dp),
+                .toggleable(
+                    value = checked,
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    role = Role.Switch,
+                    onValueChange = { on ->
+                        haptics.toggle(on)
+                        onCheckedChange(on)
+                    },
+                ).padding(horizontal = 12.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -164,10 +182,10 @@ internal fun PrivacyToggleRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Switch(
+        PynapliSwitch(
             checked = checked,
             onCheckedChange = null,
-            modifier = Modifier.handCursor(),
+            interactionSource = interactionSource,
         )
     }
 }

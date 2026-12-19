@@ -136,6 +136,35 @@ object PynapliTextFieldTokens {
 }
 
 /**
+ * `PynapliSwitch`, `PynapliCheckbox`, `PynapliSlider` / `PynapliRangeSlider` tokens (design/PynapliControls.kt,
+ * docs/DESIGN_SPEC.md "Controls", slice UI-6). Every control reserves [PynapliLayout.MinTouchTarget] around
+ * its visual. The state-layer alphas are the only alpha a control uses: hover, focus and press draw a
+ * [StateLayerSize] halo behind the thumb (switch, slider) or box (checkbox), at the Material 3 strengths.
+ */
+object PynapliControlTokens {
+    // Switch: Material's 52x32 pill track; the thumb grows from 16dp (off) to 24dp (on).
+    val SwitchTrackWidth = 52.dp
+    val SwitchTrackHeight = 32.dp
+    val SwitchBorderWidth = 2.dp
+    val SwitchThumbOffSize = 16.dp
+    val SwitchThumbOnSize = 24.dp
+
+    // Checkbox: an 18dp box with a 2dp edge; the check glyph is drawn at the box size.
+    val CheckboxSize = 18.dp
+    val CheckboxBorderWidth = 2.dp
+    val CheckboxLabelEndPadding = 12.dp // PynapliCheckboxRow: room after the label inside its touch target
+
+    // Slider: a 4dp track and a round 20dp thumb (no tick dots, no Expressive bar thumb).
+    val SliderTrackHeight = 4.dp
+    val SliderThumbSize = 20.dp
+
+    val StateLayerSize = 40.dp
+    const val HOVER_STATE_LAYER_ALPHA = 0.08f
+    const val FOCUS_STATE_LAYER_ALPHA = 0.10f
+    const val PRESSED_STATE_LAYER_ALPHA = 0.10f
+}
+
+/**
  * `PynapliMenu` tokens (design/PynapliMenu.kt, docs/DESIGN_SPEC.md "Menus"). The menu sits on a
  * raised surface with a hairline border, like the sheets and dialogs, instead of a Material tonal
  * tint; the shadow stays at the light Material default.

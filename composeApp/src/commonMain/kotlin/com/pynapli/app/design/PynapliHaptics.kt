@@ -10,6 +10,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
  * platform supports it"). Each platform maps them to its own feedback and honours its own system
  * setting: Android's View haptics follow "Touch feedback", iOS follows the system haptics switch,
  * the web vibrates only where `navigator.vibrate` exists, and the desktop dev shell does nothing.
+ * The component haptics ([toggle], [press], [confirm]) are silent on the web and the desktop shell.
  */
 interface PynapliHaptics {
     /** A light tick: a drag crossed a decision threshold (in either direction). */
@@ -20,6 +21,18 @@ interface PynapliHaptics {
 
     /** A distinct success pattern: it's a match. */
     fun matchSuccess()
+
+    // Component haptics (UI-6). Defaults are no-ops, so the web (no vibration for every chip), the
+    // desktop shell and test fakes stay silent without overriding them; Android and iOS override.
+
+    /** A light tick as a switch, checkbox or toggle chip changes state; [on] is the new state. */
+    fun toggle(on: Boolean) = Unit
+
+    /** A light tick on a Primary button press. */
+    fun press() = Unit
+
+    /** A firm confirm for an action that has gone through at once: a message was sent (it shows pending straight away). */
+    fun confirm() = Unit
 }
 
 object NoOpPynapliHaptics : PynapliHaptics {
@@ -45,6 +58,14 @@ internal class ComposePynapliHaptics(
         feedback.performHapticFeedback(HapticFeedbackType.Confirm)
         feedback.performHapticFeedback(HapticFeedbackType.LongPress)
     }
+
+    override fun toggle(on: Boolean) {
+        feedback.performHapticFeedback(if (on) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
+    }
+
+    override fun press() = feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
+
+    override fun confirm() = feedback.performHapticFeedback(HapticFeedbackType.Confirm)
 }
 
 /** Overrides the platform haptics (tests, previews). Null means "use the platform's". */

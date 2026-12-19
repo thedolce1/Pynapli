@@ -30,7 +30,7 @@ internal fun SavedFiltersSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         state.items.forEach { dto ->
-            SheetToggleChip(label = dto.name, active = false) { onApply(dto) }
+            SheetToggleChip(label = dto.name, active = false, role = null) { onApply(dto) }
         }
     }
 }

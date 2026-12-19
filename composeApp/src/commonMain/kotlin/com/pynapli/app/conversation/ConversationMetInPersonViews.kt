@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliBottomSheet
+import com.pynapli.app.design.PynapliCheckboxRow
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliMenu
 import com.pynapli.app.design.PynapliMenuItem
@@ -180,15 +180,13 @@ internal fun MetInPersonSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ui.partnerTickLabel?.let { label ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = ui.includePartner,
-                        onCheckedChange = onIncludePartnerChange,
-                        enabled = !ui.isSubmitting,
-                        modifier = Modifier.handCursor(enabled = !ui.isSubmitting).testTag(MetInPersonTestTags.partnerTick),
-                    )
-                    Text(text = label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
-                }
+                PynapliCheckboxRow(
+                    label = label,
+                    checked = ui.includePartner,
+                    onCheckedChange = onIncludePartnerChange,
+                    enabled = !ui.isSubmitting,
+                    modifier = Modifier.testTag(MetInPersonTestTags.partnerTick),
+                )
             }
             ui.errorMessage?.let { message ->
                 Text(text = message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
