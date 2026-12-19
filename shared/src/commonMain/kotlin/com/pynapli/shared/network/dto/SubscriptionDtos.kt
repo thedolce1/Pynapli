@@ -64,6 +64,30 @@ data class SubscriptionInventoryResponseDto(
     // The Android checkout passes it to BillingFlowParams.setObfuscatedAccountId; the server credits a
     // purchase only to the account whose id it carries.
     val playStoreObfuscatedAccountId: String? = null,
+    // SUB-0: the caller's own store subscription (Google Play or the App Store) that hasn't ended:
+    // active, in grace, on hold, paused or pending. Present even when it grants nothing right now
+    // (on hold) or a partner's plan covers the caller, so the Store never sells a second, parallel
+    // subscription. Null when there is none.
+    val ownSubscription: OwnSubscriptionDto? = null,
+)
+
+object OwnSubscriptionState {
+    // Paid and current.
+    const val ACTIVE = "active"
+
+    // The store couldn't take the payment (grace period or account hold): fix it in the store.
+    const val PAYMENT_ISSUE = "payment_issue"
+
+    // Not running yet or not right now (a pending payment, a pause, or a purchase still being verified).
+    const val PENDING = "pending"
+}
+
+/** SUB-0: the caller's own subscription as the Store needs it: which plan, and a coarse state. */
+@Serializable
+data class OwnSubscriptionDto(
+    val tier: String,
+    // One of [OwnSubscriptionState].
+    val state: String,
 )
 
 @Serializable

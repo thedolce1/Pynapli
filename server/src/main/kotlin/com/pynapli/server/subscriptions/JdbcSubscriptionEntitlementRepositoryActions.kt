@@ -53,6 +53,14 @@ internal class JdbcSubscriptionEntitlementActions(
             dataSource.connection.use { connection -> connection.loadBestActiveOwnSubscription(userId, now) }
         }
 
+    suspend fun findOwnUnendedStoreSubscription(
+        userId: UUID,
+        now: Instant,
+    ): OwnStoreSubscriptionRecord? =
+        withContext(Dispatchers.IO) {
+            dataSource.connection.use { connection -> connection.loadOwnUnendedStoreSubscription(userId, now) }
+        }
+
     suspend fun findBestActiveLinkedPartnerSubscription(
         userId: UUID,
         now: Instant,

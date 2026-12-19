@@ -42,6 +42,18 @@ interface SubscriptionRepository {
         now: Instant,
     ): SubscriptionRecord?
 
+    /**
+     * SUB-0: [userId]'s own store subscription (Google Play or the App Store) that hasn't ended:
+     * active or in grace within its period, or pending (a pending payment, on hold, paused, or not
+     * verified yet). Expired, revoked and refunded rows never count. Unlike the entitlement this
+     * includes plans that grant nothing right now, so the Store never sells a second subscription.
+     * Default: null (test stubs without a database).
+     */
+    suspend fun findOwnUnendedStoreSubscription(
+        userId: UUID,
+        now: Instant,
+    ): OwnStoreSubscriptionRecord? = null
+
     suspend fun findBestActiveLinkedPartnerSubscription(
         userId: UUID,
         now: Instant,
@@ -287,6 +299,14 @@ data class SubscriptionRecord(
     val status: String,
     val currentPeriodStart: Instant,
     val currentPeriodEnd: Instant,
+)
+
+/** SUB-0: see [SubscriptionRepository.findOwnUnendedStoreSubscription]. */
+data class OwnStoreSubscriptionRecord(
+    val tier: String,
+    val status: String,
+    // The store's own state (Play `subscriptionState`), null until verified.
+    val externalStatus: String?,
 )
 
 data class PlayStoreSubscriptionVerificationCandidate(

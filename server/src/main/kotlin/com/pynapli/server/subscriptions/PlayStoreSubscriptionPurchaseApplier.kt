@@ -107,10 +107,21 @@ internal class PlayStoreSubscriptionPurchaseApplier(
 
 internal val ACTIVE_PLAY_STORE_SUBSCRIPTION_STATUSES = setOf("active", "grace")
 
+internal const val PLAY_STATE_ON_HOLD = "SUBSCRIPTION_STATE_ON_HOLD"
+
+// Also read by the sync query (JdbcSubscriptionPurchaseSql), which re-checks these on the stale cadence.
+internal val UNENDED_INACTIVE_PLAY_STATES = setOf(PLAY_STATE_ON_HOLD, "SUBSCRIPTION_STATE_PAUSED")
+
 private fun VerifiedPlayStoreSubscriptionPurchase.toSubscriptionStatus(now: Instant): String {
     // RT-2 (M2): a revoke wins over the date. Google sets a revoked line item's expiry to the revoke time,
     // so checking the date first stored a refund as "expired" and the clawback never ran.
     if (subscriptionState == "SUBSCRIPTION_STATE_REVOKED") return "revoked"
+    // SUB-0: on hold and paused plans aren't over (they come back once paid or resumed), but Google
+    // puts their expiry in the past. Stored as 'pending', which grants nothing, keeps the sync
+    // re-checking them, and still blocks the Store from selling a second subscription.
+    if (subscriptionState in UNENDED_INACTIVE_PLAY_STATES) return "pending"
+    // A pending purchase the buyer abandoned is over.
+    if (subscriptionState == "SUBSCRIPTION_STATE_PENDING_PURCHASE_CANCELED") return "expired"
     if (currentPeriodEnd <= now) return "expired"
     return when (subscriptionState) {
         "SUBSCRIPTION_STATE_ACTIVE",
