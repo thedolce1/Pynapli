@@ -153,7 +153,9 @@ private fun ImageBitmap.assertFilterSheetVisualSignature() {
     // (PaletteClassifier) instead of a luminance band, so anti-aliased edges no longer count. Measured 0.0175 on Windows.
     assertTrue(signature.sheetSurfaceRatio > 0.012f, "filter sheet should render a visible subdued surface: $signature")
     assertTrue(signature.goldPixels > 50, "filter sheet should keep primary action/accent visible: $signature")
-    assertTrue(signature.brightRatio > 0.012f, "filter sheet should contain readable controls: $signature")
+    // Floor 0.012 -> 0.005 on 2026-12-19 (UI-6): bright counts Accent pixels too, and the Pynapli slider's 4dp track
+    // replaced Material's 16dp one, so less gold reaches this band. Measured 0.0068 on Windows.
+    assertTrue(signature.brightRatio > 0.005f, "filter sheet should contain readable controls: $signature")
 }
 
 private fun ImageBitmap.visualSignature(sampleStep: Int = 4): VisualSignature {
