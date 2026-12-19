@@ -206,7 +206,7 @@ internal fun StartTonightSheetBody(
 
         // T2 "Looking for": none picked = anyone. The server decides who is who, from each profile.
         SectionLabel("Looking for")
-        ChipRow {
+        ChipRow(oneOf = false) {
             TonightLookingFor.entries.forEach { kind ->
                 SelectableChip(
                     label = kind.label,
@@ -378,12 +378,15 @@ private fun SectionLabel(text: String) {
     PynapliSectionTitle(text)
 }
 
-/** A row of chips, grouped for screen readers (`selectableGroup`): "2 of 3" in a one-of row. */
+/** A row of chips; a one-of row (the default) is a `selectableGroup` for screen readers. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChipRow(content: @Composable FlowRowScope.() -> Unit) {
+private fun ChipRow(
+    oneOf: Boolean = true,
+    content: @Composable FlowRowScope.() -> Unit,
+) {
     FlowRow(
-        modifier = Modifier.selectableGroup(),
+        modifier = if (oneOf) Modifier.selectableGroup() else Modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,

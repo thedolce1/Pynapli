@@ -25,20 +25,22 @@ internal fun SectionTitle(text: String) {
 
 /**
  * A sheet filter chip. Every filter is free (founder decision 2, 2026-11-26), so none carries a lock.
- * A multi-select toggle (`Role.Checkbox`, selected state for screen readers); silent, because members
+ * A multi-select toggle by default (`Role.Checkbox`; one-of rows pass `Role.RadioButton` inside a
+ * `selectableGroup()`), with its selected state for screen readers; silent, because members
  * tap a dozen of these in a row (UI-6 keeps haptics restrained in the long filter sheets).
  */
 @Composable
 internal fun SheetToggleChip(
     label: String,
     active: Boolean,
+    role: Role = Role.Checkbox,
     onClick: () -> Unit,
 ) {
     PynapliPill(
         text = label,
         selected = active,
         onClick = onClick,
-        selectionRole = Role.Checkbox,
+        selectionRole = role,
         hapticFeedback = false,
     )
 }

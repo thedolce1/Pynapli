@@ -56,14 +56,21 @@ class PynapliControlsTest {
             val haptics = RecordingHaptics()
             var checked by mutableStateOf(false)
             setControls(haptics) {
-                PynapliSwitch(checked = checked, onCheckedChange = { checked = it }, modifier = Modifier.testTag(TAG))
+                Box(Modifier.testTag(HOST)) {
+                    PynapliSwitch(
+                        checked = checked,
+                        onCheckedChange = { checked = it },
+                        modifier = Modifier.testTag(TAG),
+                    )
+                }
             }
 
+            // The toggle node is the 52x32dp track; the 48dp touch target is reserved around it.
+            onNodeWithTag(HOST).assertHeightIsAtLeast(PynapliLayout.MinTouchTarget)
             onNodeWithTag(TAG)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Switch))
                 .assertIsEnabled()
                 .assertIsOff()
-                .assertHeightIsAtLeast(PynapliLayout.MinTouchTarget)
                 .performClick()
             onNodeWithTag(TAG).assertIsOn()
             assertTrue(checked)
@@ -112,12 +119,12 @@ class PynapliControlsTest {
         runComposeUiTest {
             setControls {
                 Column {
-                    PynapliSwitch(checked = true, onCheckedChange = {}, modifier = Modifier.testTag(ON))
-                    PynapliSwitch(checked = false, onCheckedChange = {}, modifier = Modifier.testTag(OFF))
+                    PynapliSwitch(checked = true, onCheckedChange = null, modifier = Modifier.testTag(ON))
+                    PynapliSwitch(checked = false, onCheckedChange = null, modifier = Modifier.testTag(OFF))
                 }
             }
 
-            // The node is the 52dp track inside a 48dp-tall target: the track spans 8..40dp vertically.
+            // Draw-only switches are exactly the 52x32dp track, so the samples are fractions of it.
             val on = onNodeWithTag(ON).captureToImage()
             assertTrue(on.pixelIs(8f / 52f, 0.5f, PynapliColors.Accent), "checked track is Accent")
             assertTrue(on.pixelIs(36f / 52f, 0.5f, PynapliColors.TextInverse), "checked thumb is TextInverse")
@@ -125,7 +132,7 @@ class PynapliControlsTest {
             val off = onNodeWithTag(OFF).captureToImage()
             assertTrue(off.pixelIs(16f / 52f, 0.5f, PynapliColors.TextTertiary), "unchecked thumb is TextTertiary")
             assertTrue(off.pixelIs(40f / 52f, 0.5f, PynapliColors.SurfacePressed), "unchecked track is SurfacePressed")
-            assertTrue(off.pixelIs(26f / 52f, 9f / 48f, PynapliColors.Outline), "unchecked edge is Outline (3:1+)")
+            assertTrue(off.pixelIs(0.5f, 1f / 32f, PynapliColors.Outline), "unchecked edge is Outline (3:1+)")
         }
 
     @OptIn(ExperimentalTestApi::class)
@@ -168,21 +175,24 @@ class PynapliControlsTest {
         runComposeUiTest {
             setControls {
                 Column {
-                    PynapliCheckbox(checked = false, onCheckedChange = {}, modifier = Modifier.testTag(OFF))
-                    PynapliCheckbox(checked = true, onCheckedChange = {}, modifier = Modifier.testTag(ON))
+                    Box(Modifier.testTag(HOST)) {
+                        PynapliCheckbox(checked = false, onCheckedChange = {}, modifier = Modifier.testTag(TAG))
+                    }
+                    PynapliCheckbox(checked = false, onCheckedChange = null, modifier = Modifier.testTag(OFF))
+                    PynapliCheckbox(checked = true, onCheckedChange = null, modifier = Modifier.testTag(ON))
                 }
             }
 
-            onNodeWithTag(OFF)
+            onNodeWithTag(HOST).assertHeightIsAtLeast(PynapliLayout.MinTouchTarget)
+            onNodeWithTag(TAG)
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Checkbox))
                 .assert(SemanticsMatcher.expectValue(SemanticsProperties.ToggleableState, ToggleableState.Off))
-                .assertHeightIsEqualTo(PynapliLayout.MinTouchTarget)
-            // The 18dp box sits at 15..33dp inside the 48dp target.
-            val off = onNodeWithTag(OFF).captureToImage()
-            assertTrue(off.pixelIs(16f / 48f, 0.5f, PynapliColors.Outline), "unchecked edge is Outline (3:1+)")
+            // Draw-only checkboxes are exactly the 18dp box.
+            val off = onNodeWithTag(OFF).assertHeightIsEqualTo(PynapliControlTokens.CheckboxSize).captureToImage()
+            assertTrue(off.pixelIs(1f / 18f, 0.5f, PynapliColors.Outline), "unchecked edge is Outline (3:1+)")
             assertTrue(off.pixelIs(0.5f, 0.5f, PynapliColors.Black), "unchecked box is empty")
             val on = onNodeWithTag(ON).captureToImage()
-            assertTrue(on.pixelIs(18f / 48f, 18f / 48f, PynapliColors.Accent), "checked box is the Accent fill")
+            assertTrue(on.pixelIs(3f / 18f, 3f / 18f, PynapliColors.Accent), "checked box is the Accent fill")
         }
 
     @OptIn(ExperimentalTestApi::class)
@@ -197,6 +207,7 @@ class PynapliControlsTest {
                     valueRange = 0f..7f,
                     steps = 6,
                     valueLabel = "Within 5 km",
+                    modifier = Modifier.testTag(HOST),
                 )
             }
 
@@ -204,13 +215,13 @@ class PynapliControlsTest {
             // also the slider's screen-reader state.
             onNodeWithText("Within 5 km").assertExists()
             val slider = onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo))
-            slider
-                .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Within 5 km"))
-                .assertHeightIsAtLeast(PynapliLayout.MinTouchTarget)
+            slider.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Within 5 km"))
+            // The value row plus a slider that keeps Material's 48dp touch target.
+            onNodeWithTag(HOST).assertHeightIsAtLeast(PynapliLayout.MinTouchTarget)
             assertEquals(6, slider.fetchSemanticsNode().config[SemanticsProperties.ProgressBarRangeInfo].steps)
 
             slider.performSemanticsAction(SemanticsActions.SetProgress) { it(3.4f) }
-            assertEquals(3f, values.last(), "a set lands on the nearest step")
+            assertEquals(3f, values.last(), absoluteTolerance = 0.001f, message = "a set lands on the nearest step")
         }
 
     @OptIn(ExperimentalTestApi::class)
@@ -223,6 +234,8 @@ class PynapliControlsTest {
                 }
             }
 
+            // No value row here, so this is the slider alone: a 20dp thumb still gets the 48dp target.
+            onNodeWithTag(TAG).assertHeightIsAtLeast(PynapliLayout.MinTouchTarget)
             // The 4dp track runs between the thumb centres (10dp in from each edge of a 400dp slider).
             val image = onNodeWithTag(TAG).captureToImage()
             assertTrue(image.pixelIs(0.12f, 0.5f, PynapliColors.Accent), "the active track is Accent")
@@ -358,6 +371,7 @@ class PynapliControlsTest {
 
     private companion object {
         const val TAG = "pynapliControl"
+        const val HOST = "pynapliControlHost"
         const val ON = "pynapliControlOn"
         const val OFF = "pynapliControlOff"
     }

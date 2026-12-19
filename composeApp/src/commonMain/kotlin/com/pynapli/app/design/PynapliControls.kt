@@ -38,12 +38,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
@@ -119,21 +116,19 @@ fun PynapliSwitch(
             Modifier
         }
     Box(modifier = modifier.then(toggle), contentAlignment = Alignment.Center) {
+        // The track: a PillShape fill with its edge (transparent when checked).
+        Box(
+            modifier =
+                Modifier
+                    .size(width = PynapliControlTokens.SwitchTrackWidth, height = trackHeight)
+                    .clip(PynapliShape.PillShape)
+                    .background(colors.track)
+                    .border(PynapliControlTokens.SwitchBorderWidth, colors.border, PynapliShape.PillShape),
+        )
+        // The halo and thumb, unclipped so the 40dp halo can reach past the 32dp track.
         Canvas(modifier = Modifier.size(width = PynapliControlTokens.SwitchTrackWidth, height = trackHeight)) {
-            val radius = size.height / 2
             val centerX = if (rtl) size.width - thumbCenter.toPx() else thumbCenter.toPx()
-            val center = Offset(centerX, radius)
-            drawRoundRect(color = colors.track, cornerRadius = CornerRadius(radius))
-            if (colors.border != Color.Transparent) {
-                val borderWidth = PynapliControlTokens.SwitchBorderWidth.toPx()
-                drawRoundRect(
-                    color = colors.border,
-                    topLeft = Offset(borderWidth / 2, borderWidth / 2),
-                    size = Size(size.width - borderWidth, size.height - borderWidth),
-                    cornerRadius = CornerRadius(radius - borderWidth / 2),
-                    style = Stroke(width = borderWidth),
-                )
-            }
+            val center = Offset(centerX, size.height / 2)
             if (stateLayerAlpha > 0f) {
                 drawCircle(
                     color = colors.stateLayer.copy(alpha = stateLayerAlpha),
