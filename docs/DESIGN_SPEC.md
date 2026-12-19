@@ -75,8 +75,12 @@ Rules:
   italic (don't use `FontStyle.Italic`; it would be a synthesized slant). A `style =` built from a
   bare `TextStyle(...)` replaces the theme style and drops the family: start from a typography role
   or add `MaterialTheme.typography.<role>.fontFamily`. On the web the
-  fonts load asynchronously: the shell draws nothing and keeps the boot splash up until all four
-  are in (3 s cap, then the fallback face), so there is no visible font swap. `sp` units, no
+  shell reads the four files' bytes itself (`rememberPynapliWebFontFamily`; Compose 1.11's
+  `Font(resource)` turns a failed fetch into an uncaught exception there) and provides the family to
+  every `PynapliTheme`, the install pill included; a missing or non-font file gives the default face,
+  never an error. It draws nothing and keeps the boot splash up (absorbing taps) until the family is
+  in (3 s cap, then the fallback face), so there is no visible font swap. The service worker
+  precaches the four files for offline launches. `sp` units, no
   negative letter spacing, no viewport-scaled type, compact labels on dense surfaces; large text
   only for onboarding, match and major empty states.
 

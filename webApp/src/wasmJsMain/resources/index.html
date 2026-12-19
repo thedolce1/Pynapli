@@ -39,8 +39,11 @@
             text-align: center;
             pointer-events: none;
         }
-        /* Re-enabled only when the boot screen becomes an interactive failure state. */
-        #pynapli-boot.is-actionable { pointer-events: auto; }
+        /* Re-enabled only when the boot screen becomes an interactive failure state, or
+           while it is held as a cover over a mounted app waiting for its first branded paint
+           (UI-2): then it must swallow taps, or they would land on controls nobody can see. */
+        #pynapli-boot.is-actionable,
+        #pynapli-boot.is-covering { pointer-events: auto; }
         #pynapli-boot .mark {
             width: 56px;
             height: 56px;
@@ -191,17 +194,27 @@
                 setState({ status: status, detail: detail, failed: true, actionLabel: 'Try again' });
             }
 
+            var painted = false;
             function removeBoot() {
+                painted = true;
                 var boot = el('pynapli-boot');
                 if (boot && boot.parentNode) boot.parentNode.removeChild(boot);
             }
 
             /*
              * The app booted: stop supervising, but keep the splash over the canvas until the app
-             * says it has painted in its brand font ('pynapli-painted', sent once Manrope is in;
-             * UI-2), so no fallback-font frame shows. PAINT_BACKSTOP_MS lifts it regardless, a
-             * little after the app's own 3 s font wait, so a lost event can never leave the splash
-             * over a running app (a hidden tab draws no frames, so the event waits for visibility).
+             * says it has painted in its brand font ('pynapli-painted', sent once Manrope is in or
+             * its own 3 s wait ran out; UI-2), so no fallback-font frame shows. While held it
+             * covers the app and absorbs input (is-covering), so no tap reaches an unseen control.
+             *
+             * Only a bundle that sets window.__pynapliHoldsSplash sends that event. A returning
+             * visitor can get this page from the network with an older bundle still in the service
+             * worker's cache; that bundle never sends it, so without the flag the splash goes the
+             * moment the app mounts, as it did before UI-2.
+             *
+             * PAINT_BACKSTOP_MS lifts it regardless, a little after the app's 3 s font wait, so a
+             * lost event can never leave the splash over a running app (a hidden tab draws no
+             * frames, so the event waits for visibility).
              */
             var PAINT_BACKSTOP_MS = 5000;
             function succeed() {
@@ -210,6 +223,12 @@
                 clearTimeout(slowTimer);
                 clearTimeout(failTimer);
                 setState({});
+                if (painted || window.__pynapliHoldsSplash !== true) {
+                    removeBoot();
+                    return;
+                }
+                var boot = el('pynapli-boot');
+                if (boot) boot.classList.add('is-covering');
                 setTimeout(removeBoot, PAINT_BACKSTOP_MS);
             }
             window.addEventListener('pynapli-painted', removeBoot);

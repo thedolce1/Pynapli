@@ -277,3 +277,11 @@ internal fun browserDefaultFontSizePx(): Double =
  * frames while Manrope downloads.
  */
 internal fun signalAppPainted(): Unit = js("window.dispatchEvent(new Event('pynapli-painted'))")
+
+/**
+ * Tells index.html this bundle sends 'pynapli-painted' (UI-2), so its boot supervisor may hold the
+ * splash over the canvas until then. Without the flag (a returning visitor whose service worker
+ * still serves an older bundle under the new index.html) the supervisor lifts the splash as soon as
+ * the app mounts, instead of covering a running app until its backstop. Set before ComposeViewport.
+ */
+internal fun markBundleHoldsSplash(): Unit = js("window.__pynapliHoldsSplash = true")

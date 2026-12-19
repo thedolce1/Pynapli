@@ -88,6 +88,10 @@ async function surfaces(viewport) {
   try {
     const at = await browser.waitForPath('/grid');
     check(`${viewport}: /grid loads signed in`, at === '/grid', `pathname=${at}`);
+    // UI-2: the bundle opts in to holding the boot splash until its first branded paint, and the
+    // splash (which absorbs taps while held) is gone well before BOOT_MS.
+    const boot = await browser.evaluate(`JSON.stringify({ holds: window.__pynapliHoldsSplash === true, splash: !!document.getElementById('pynapli-boot') })`);
+    check(`${viewport}: boot splash lifted after first paint`, boot === JSON.stringify({ holds: true, splash: false }), `state=${boot}`);
     await shot(browser, viewport, 'grid');
     for (const route of ['/swipe', '/activity', '/messages', '/profile', '/store']) {
       await browser.pushRoute(route);

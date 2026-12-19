@@ -14,17 +14,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeViewport
 import com.pynapli.app.PynapliApp
 import com.pynapli.app.PynapliPlatform
 import com.pynapli.app.PynapliRoutes
+import com.pynapli.app.design.ProvidePynapliWebFontFamily
+import com.pynapli.app.design.PynapliTheme
 import com.pynapli.app.design.PynapliWindowSizeClass
 import com.pynapli.app.design.configurePynapliWebResources
 import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.design.pynapliTextScaleForBrowserFont
-import com.pynapli.app.design.rememberPynapliFontsReady
+import com.pynapli.app.design.rememberPynapliWebFontFamily
 import com.pynapli.app.location.DestinationMapAccess
 import com.pynapli.app.location.LocationSettingsAccess
 import com.pynapli.app.location.ProvideDestinationMapAccess
@@ -43,6 +46,7 @@ import com.pynapli.web.location.WebDestinationMapRenderer
 import com.pynapli.web.location.webMapTilesUrl
 import com.pynapli.web.platform.browserDefaultFontSizePx
 import com.pynapli.web.platform.documentVisible
+import com.pynapli.web.platform.markBundleHoldsSplash
 import com.pynapli.web.platform.onDocumentVisibilityChange
 import com.pynapli.web.platform.onDocumentVisible
 import com.pynapli.web.platform.onWindowBlur
@@ -195,51 +199,61 @@ fun main() {
     // Compose resources (the Manrope fonts, the map style) come from the site root, so deep links work.
     configurePynapliWebResources()
 
+    // Before the viewport mounts, so index.html's boot supervisor sees it when the app's container fills.
+    markBundleHoldsSplash()
     ComposeViewport(viewportContainerId = "pynapli-app") {
         // UI-2: nothing is drawn until Manrope is in (or FONT_WAIT_MS passes), while index.html keeps
         // the boot splash over the canvas, so there is no fallback-font frame and no visible swap.
-        val fontsReady = rememberPynapliFontsReady()
+        // The bytes are loaded by rememberPynapliWebFontFamily, which never throws: a failed fetch
+        // gives FontFamily.Default, and so does running out of time (Manrope then swaps in late).
+        val loadedFamily = rememberPynapliWebFontFamily()
         var waitedTooLong by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             delay(FONT_WAIT_MS)
             waitedTooLong = true
         }
-        if (!fontsReady && !waitedTooLong) return@ComposeViewport
+        val family = loadedFamily ?: if (waitedTooLong) FontFamily.Default else return@ComposeViewport
         LaunchedEffect(Unit) {
             // Two frames: the first lays out with the resolved family, the second is on screen.
             withFrameNanos { }
             withFrameNanos { }
             signalAppPainted()
         }
-        WithBrowserTextScale {
-            Box(modifier = Modifier.fillMaxSize()) {
-                WebAppContent(graph, router, locationAdapter, mediaPicker)
-            /*
-             * Floats clear of the compact bottom bar; on wide windows it sits in the corner.
-             *
-             * 96dp cleared the nav bar but NOT the controls sitting directly above it, so on a
-             * phone browser the pill landed on top of Swipe's Like/Pineapple buttons and the
-             * conversation composer's send button. Verified by tapping exactly where Like is drawn:
-             * the pill swallowed the tap and the card did not advance — a first-time visitor's
-             * first Like silently did nothing, on the app's primary action.
-             *
-             * Cleared unconditionally at Compact rather than per-route. A "surfaces that have a
-             * bottom action bar" list is the same shape as the bug that made the Grid skeleton
-             * hardcode 3 columns: correct when written, silently wrong the moment a surface grows
-             * one. One clearance tall enough for the tallest bottom control cannot drift, and the
-             * cost is only that a dismissible promo floats slightly higher on surfaces that did
-             * not need it.
-             */
-                val compact = currentPynapliWindowSizeClass() == PynapliWindowSizeClass.Compact
-                WebInstallAffordance(
-                    modifier =
-                        Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(
-                                end = 16.dp,
-                                bottom = if (compact) CompactInstallBottomInset else 24.dp,
-                            ),
-                )
+        // One family for everything on the page, the install pill included (it sits outside
+        // PynapliApp's own theme, so it gets this one rather than Material's default face).
+        ProvidePynapliWebFontFamily(family) {
+            PynapliTheme {
+                WithBrowserTextScale {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        WebAppContent(graph, router, locationAdapter, mediaPicker)
+                        /*
+                         * Floats clear of the compact bottom bar; on wide windows it sits in the corner.
+                         *
+                         * 96dp cleared the nav bar but NOT the controls sitting directly above it, so on a
+                         * phone browser the pill landed on top of Swipe's Like/Pineapple buttons and the
+                         * conversation composer's send button. Verified by tapping exactly where Like is drawn:
+                         * the pill swallowed the tap and the card did not advance — a first-time visitor's
+                         * first Like silently did nothing, on the app's primary action.
+                         *
+                         * Cleared unconditionally at Compact rather than per-route. A "surfaces that have a
+                         * bottom action bar" list is the same shape as the bug that made the Grid skeleton
+                         * hardcode 3 columns: correct when written, silently wrong the moment a surface grows
+                         * one. One clearance tall enough for the tallest bottom control cannot drift, and the
+                         * cost is only that a dismissible promo floats slightly higher on surfaces that did
+                         * not need it.
+                         */
+                        val compact = currentPynapliWindowSizeClass() == PynapliWindowSizeClass.Compact
+                        WebInstallAffordance(
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(
+                                        end = 16.dp,
+                                        bottom = if (compact) CompactInstallBottomInset else 24.dp,
+                                    ),
+                        )
+                    }
+                }
             }
         }
     }
@@ -258,8 +272,9 @@ private fun WithBrowserTextScale(content: @androidx.compose.runtime.Composable (
 
 /**
  * How long the first paint waits for the brand font before drawing with the fallback face. Fonts
- * normally arrive with the wasm bundle's own download; this only bounds a slow or failed fetch.
- * index.html lifts its splash on its own a little after this as a backstop.
+ * normally arrive right after the wasm bundle (the service worker precaches them); this only bounds
+ * a slow fetch (a failed one resolves to the fallback at once). index.html lifts its splash on its
+ * own a little after this as a backstop.
  */
 private const val FONT_WAIT_MS = 3_000L
 
