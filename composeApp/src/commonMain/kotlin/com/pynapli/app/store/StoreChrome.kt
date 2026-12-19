@@ -301,8 +301,7 @@ internal fun currentPlanNotes(
     }
 }
 
-internal fun includedPlanLine(endDate: String?): String =
-    if (endDate == null) "Your plan is included with your account." else "Your plan is included with your account until $endDate."
+internal fun includedPlanLine(endDate: String?): String = if (endDate == null) "Your plan is included with your account." else "Your plan is included with your account until $endDate."
 
 @Composable
 internal fun StoreSectionTitle(

@@ -108,6 +108,7 @@ internal class PlayStoreSubscriptionPurchaseApplier(
 internal val ACTIVE_PLAY_STORE_SUBSCRIPTION_STATUSES = setOf("active", "grace")
 
 internal const val PLAY_STATE_ON_HOLD = "SUBSCRIPTION_STATE_ON_HOLD"
+
 // Also read by the sync query (JdbcSubscriptionPurchaseSql), which re-checks these on the stale cadence.
 internal val UNENDED_INACTIVE_PLAY_STATES = setOf(PLAY_STATE_ON_HOLD, "SUBSCRIPTION_STATE_PAUSED")
 

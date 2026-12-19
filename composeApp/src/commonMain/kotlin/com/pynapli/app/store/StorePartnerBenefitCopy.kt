@@ -174,8 +174,7 @@ private const val SOLO_LINE = "Solo? Every plan works just as well for one."
 
 private const val MAX_NAME_LENGTH = 20
 
-private fun SubscriptionEntitlementDto?.isIncludedGrant(): Boolean =
-    this != null && tier != SubscriptionTier.FREE && (source == EntitlementSource.PROMO || source == EntitlementSource.ADMIN)
+private fun SubscriptionEntitlementDto?.isIncludedGrant(): Boolean = this != null && tier != SubscriptionTier.FREE && (source == EntitlementSource.PROMO || source == EntitlementSource.ADMIN)
 
 private fun SubscriptionEntitlementDto?.isOwnPaidSubscription(): Boolean = this != null && source == EntitlementSource.OWN_SUBSCRIPTION && tier != SubscriptionTier.FREE
 

@@ -296,6 +296,7 @@ internal fun String.boostEndsLabel(
 
 internal const val YOUR_PLAN_LABEL = "Your plan"
 internal const val RECOMMENDED_LABEL = "Recommended"
+
 // SUB-0: Social and Select are separate Play products, so the Play page can't switch between them;
 // the label promises only what it does.
 internal const val MANAGE_IN_PLAY_LABEL = "Manage in Google Play"
