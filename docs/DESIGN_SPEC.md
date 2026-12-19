@@ -71,7 +71,10 @@ Rules:
   (`composeResources/font/manrope_regular|medium|semibold|bold.ttf`, SIL OFL 1.1, licence in
   `composeResources/files/licenses/manrope-OFL.txt`), routed through `design/PynapliTypeface.kt`
   into every `Typography` role. Use only Normal, Medium, SemiBold and Bold; Light/ExtraLight/Thin
-  or ExtraBold/Black would be substituted by font matching, so don't ask for them. On the web the
+  or ExtraBold/Black would be substituted by font matching, so don't ask for them, and there is no
+  italic (don't use `FontStyle.Italic`; it would be a synthesized slant). A `style =` built from a
+  bare `TextStyle(...)` replaces the theme style and drops the family: start from a typography role
+  or add `MaterialTheme.typography.<role>.fontFamily`. On the web the
   fonts load asynchronously: the shell draws nothing and keeps the boot splash up until all four
   are in (3 s cap, then the fallback face), so there is no visible font swap. `sp` units, no
   negative letter spacing, no viewport-scaled type, compact labels on dense surfaces; large text

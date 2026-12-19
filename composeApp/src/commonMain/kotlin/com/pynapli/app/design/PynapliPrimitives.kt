@@ -121,7 +121,10 @@ fun PynapliPill(
         Text(
             text = text,
             color = labelColor,
-            style = MaterialTheme.typography.labelMedium,
+            // labelMedium's size and weight on the inherited line box: the pill's height is UI-7's to
+            // change, not the type swap's (labelMedium's own 15sp line would shrink every chip ~7dp).
+            fontSize = MaterialTheme.typography.labelMedium.fontSize,
+            fontWeight = MaterialTheme.typography.labelMedium.fontWeight,
             maxLines = 1,
             softWrap = false,
         )

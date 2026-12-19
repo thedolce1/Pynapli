@@ -108,7 +108,8 @@ internal fun GridNewNearbyPill(
             Text(
                 text = shownLabel,
                 color = PynapliColors.TextInverse,
-                style = MaterialTheme.typography.labelMedium,
+                // labelMedium's size on the inherited line box, so the pill keeps its height (UI-2).
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
