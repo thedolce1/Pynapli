@@ -1,7 +1,11 @@
 package com.pynapli.app.store
 
+import com.pynapli.shared.network.dto.EntitlementSource
+import com.pynapli.shared.network.dto.OwnSubscriptionDto
+import com.pynapli.shared.network.dto.OwnSubscriptionState
 import com.pynapli.shared.network.dto.PremiumInventoryType
 import com.pynapli.shared.network.dto.PremiumProductDto
+import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
 import com.pynapli.shared.network.dto.SubscriptionTier
 import com.pynapli.shared.network.dto.SubscriptionTierDto
 import kotlin.test.Test
@@ -41,6 +45,29 @@ class StorePaywallFocusTest {
         assertEquals(8, storeListIndexFor(StorePaywallFocus.PineappleLikes, state, purchasesAvailable = true))
         assertEquals(9, storeListIndexFor(StorePaywallFocus.PineappleLikes, state, purchasesAvailable = false))
         assertEquals(7, storeListIndexFor(StorePaywallFocus.Boosts, state, purchasesAvailable = true))
+    }
+
+    @Test
+    fun theSwitchPlansNoteShiftsTheExtrasForAnOwnSubscriberOnMobile() {
+        val subscriber =
+            state.copy(
+                entitlement =
+                    SubscriptionEntitlementDto(
+                        tier = SubscriptionTier.SOCIAL,
+                        source = EntitlementSource.OWN_SUBSCRIPTION,
+                        displayName = "Pynapli Social",
+                        linkedPartnerIncluded = true,
+                    ),
+                ownSubscription = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.ACTIVE),
+            )
+
+        assertEquals(9, storeListIndexFor(StorePaywallFocus.PineappleLikes, subscriber, purchasesAvailable = true))
+        assertEquals(8, storeListIndexFor(StorePaywallFocus.Boosts, subscriber, purchasesAvailable = true))
+        // Web shows no note.
+        assertEquals(9, storeListIndexFor(StorePaywallFocus.PineappleLikes, subscriber, purchasesAvailable = false))
+        // A held subscription (Free plan) gets no note: nothing has to end before choosing.
+        val held = state.copy(ownSubscription = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.PAYMENT_ISSUE))
+        assertEquals(8, storeListIndexFor(StorePaywallFocus.PineappleLikes, held, purchasesAvailable = true))
     }
 
     @Test

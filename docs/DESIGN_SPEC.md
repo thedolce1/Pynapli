@@ -199,8 +199,9 @@ call site, and `check-compose-tokens.ps1` lists any that come back (warn-only un
   Esc reaches the dialog both from a focused control inside it and with nothing focused; no
   `closeOnEscape` is needed on a dialog.
 - **Focus**: on Medium+ windows a confirm dialog opens with keyboard focus on the confirm, so Enter
-  confirms; a destructive one starts on Cancel, so a stray Enter never blocks or deletes. Phones
-  never move focus. Every action is reachable with Tab.
+  confirms; a destructive one starts on Cancel, so a stray Enter never blocks or deletes. A confirm
+  that can't be undone but isn't red (the one-time gender change) passes `initialFocusOnCancel = true`,
+  which defaults to `destructive`. Phones never move focus. Every action is reachable with Tab.
 - **Copy**: a dialog never promises server behaviour the server doesn't guarantee (the log-out body
   stays "Your account stays active.").
 

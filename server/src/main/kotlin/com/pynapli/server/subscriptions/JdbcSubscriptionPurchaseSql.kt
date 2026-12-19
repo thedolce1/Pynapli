@@ -191,6 +191,9 @@ private val UPSERT_DEV_SUBSCRIPTION_PURCHASE_QUERY =
               current_period_end
     """.trimIndent()
 
+// SUB-0: the Play states the applier stores as 'pending' though the plan isn't over (on hold, paused).
+private val PLAY_SUSPENDED_STATES_SQL = UNENDED_INACTIVE_PLAY_STATES.joinToString { state -> "'$state'" }
+
 private val LIST_PLAY_STORE_SUBSCRIPTIONS_DUE_FOR_VERIFICATION_QUERY =
     """
     SELECT user_id AS subscription_user_id,
@@ -206,17 +209,24 @@ private val LIST_PLAY_STORE_SUBSCRIPTIONS_DUE_FOR_VERIFICATION_QUERY =
     WHERE platform = 'play_store'
       AND external_product_id IS NOT NULL
       AND status IN ('pending', 'active', 'grace', 'canceled')
+      -- SUB-0: an on hold or paused plan is stored 'pending' with its Play state in external_status and
+      -- an expiry in the past. It is re-checked on the normal stale cadence and ranks last, so a pile of
+      -- suspended plans never starves active/grace renewals or costs a Play call per row per tick. Only
+      -- other pending rows (unverified claims, purchases awaiting payment) stay due every tick.
       AND (
           last_verified_at IS NULL
           OR last_verified_at <= ?
-          OR status = 'pending'
-          OR current_period_end <= ?
+          OR (
+              NOT (status = 'pending' AND COALESCE(external_status, '') IN ($PLAY_SUSPENDED_STATES_SQL))
+              AND (status = 'pending' OR current_period_end <= ?)
+          )
       )
     ORDER BY
-        CASE status
-            WHEN 'pending' THEN 0
-            WHEN 'grace' THEN 1
-            WHEN 'active' THEN 2
+        CASE
+            WHEN status = 'pending' AND COALESCE(external_status, '') IN ($PLAY_SUSPENDED_STATES_SQL) THEN 4
+            WHEN status = 'pending' THEN 0
+            WHEN status = 'grace' THEN 1
+            WHEN status = 'active' THEN 2
             ELSE 3
         END ASC,
         last_verified_at ASC NULLS FIRST,

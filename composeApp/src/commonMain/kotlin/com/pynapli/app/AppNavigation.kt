@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliMotion
@@ -67,7 +68,7 @@ internal fun PynapliBottomNavigation(
                         dotOnly = tab == PynapliTab.Activity && activityBadgeDot,
                     )
                 },
-                label = { Text(text = tab.label) },
+                label = { Text(text = tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 colors =
                     NavigationBarItemDefaults.colors(
                         selectedIconColor = MaterialTheme.colorScheme.primary,
@@ -115,7 +116,7 @@ internal fun PynapliNavigationRail(
                             dotOnly = tab == PynapliTab.Activity && activityBadgeDot,
                         )
                     },
-                    label = { Text(text = tab.label) },
+                    label = { Text(text = tab.label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     colors =
                         NavigationRailItemDefaults.colors(
                             selectedIconColor = MaterialTheme.colorScheme.primary,

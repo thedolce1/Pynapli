@@ -5,6 +5,8 @@ import com.pynapli.server.safety.RateLimitedAction
 import com.pynapli.server.safety.RiskPolicyService
 import com.pynapli.shared.network.dto.BoostActivationDto
 import com.pynapli.shared.network.dto.EntitlementSource
+import com.pynapli.shared.network.dto.OwnSubscriptionDto
+import com.pynapli.shared.network.dto.OwnSubscriptionState
 import com.pynapli.shared.network.dto.PremiumInventoryBalanceDto
 import com.pynapli.shared.network.dto.PremiumInventoryType
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
@@ -48,8 +50,23 @@ internal class SubscriptionInventoryActions(
             includedAllowancePending =
                 entitlement.source != EntitlementSource.LINKED_PARTNER_BENEFIT &&
                     getEntitlement(userId).source == EntitlementSource.LINKED_PARTNER_BENEFIT,
+            // SUB-0: the caller's own unended store subscription, even when it grants nothing now (on
+            // hold) or a partner's plan covers them: the Store then offers manage, never a 2nd checkout.
+            ownSubscription = repository.findOwnUnendedStoreSubscription(userId, now)?.toDto(),
         )
     }
+
+    private fun OwnStoreSubscriptionRecord.toDto(): OwnSubscriptionDto =
+        OwnSubscriptionDto(
+            tier = tier,
+            state =
+                when {
+                    status == "active" -> OwnSubscriptionState.ACTIVE
+                    status == "grace" -> OwnSubscriptionState.PAYMENT_ISSUE
+                    externalStatus == PLAY_STATE_ON_HOLD -> OwnSubscriptionState.PAYMENT_ISSUE
+                    else -> OwnSubscriptionState.PENDING
+                },
+        )
 
     suspend fun consumePineappleLikeInventory(userId: UUID): Boolean = consumePineappleLikeInventoryReturningId(userId) != null
 
