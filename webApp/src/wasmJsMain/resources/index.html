@@ -21,11 +21,14 @@
             width: 100%;
             height: 100%;
         }
-        /* Shown until the wasm bundle takes over the viewport: the brand mark with a
-           quiet pulse, so the multi-second first download reads as deliberate. */
+        /* Shown until the app has painted in its brand font: the brand mark with a quiet
+           pulse, so the multi-second first download reads as deliberate. The z-index and
+           background keep it over the Compose canvas while Manrope downloads (UI-2). */
         #pynapli-boot {
             position: fixed;
             inset: 0;
+            z-index: 10;
+            background: #150E1B;
             display: flex;
             flex-direction: column;
             gap: 14px;
@@ -188,17 +191,28 @@
                 setState({ status: status, detail: detail, failed: true, actionLabel: 'Try again' });
             }
 
-            // The app booted: stop supervising and clear the overlay. Previously nothing removed
-            // this element at all — it merely happened to end up behind the Compose canvas, which
-            // is luck, not a contract.
+            function removeBoot() {
+                var boot = el('pynapli-boot');
+                if (boot && boot.parentNode) boot.parentNode.removeChild(boot);
+            }
+
+            /*
+             * The app booted: stop supervising, but keep the splash over the canvas until the app
+             * says it has painted in its brand font ('pynapli-painted', sent once Manrope is in;
+             * UI-2), so no fallback-font frame shows. PAINT_BACKSTOP_MS lifts it regardless, a
+             * little after the app's own 3 s font wait, so a lost event can never leave the splash
+             * over a running app (a hidden tab draws no frames, so the event waits for visibility).
+             */
+            var PAINT_BACKSTOP_MS = 5000;
             function succeed() {
                 if (settled) return;
                 settled = true;
                 clearTimeout(slowTimer);
                 clearTimeout(failTimer);
-                var boot = el('pynapli-boot');
-                if (boot && boot.parentNode) boot.parentNode.removeChild(boot);
+                setState({});
+                setTimeout(removeBoot, PAINT_BACKSTOP_MS);
             }
+            window.addEventListener('pynapli-painted', removeBoot);
 
             /*
              * Positive probe for the WasmGC proposal: a type section holding a struct with zero

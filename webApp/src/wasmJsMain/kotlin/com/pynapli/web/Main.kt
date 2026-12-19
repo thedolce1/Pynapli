@@ -4,7 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -16,8 +21,10 @@ import com.pynapli.app.PynapliApp
 import com.pynapli.app.PynapliPlatform
 import com.pynapli.app.PynapliRoutes
 import com.pynapli.app.design.PynapliWindowSizeClass
+import com.pynapli.app.design.configurePynapliWebResources
 import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.design.pynapliTextScaleForBrowserFont
+import com.pynapli.app.design.rememberPynapliFontsReady
 import com.pynapli.app.location.DestinationMapAccess
 import com.pynapli.app.location.LocationSettingsAccess
 import com.pynapli.app.location.ProvideDestinationMapAccess
@@ -41,8 +48,10 @@ import com.pynapli.web.platform.onDocumentVisible
 import com.pynapli.web.platform.onWindowBlur
 import com.pynapli.web.platform.setAppBadge
 import com.pynapli.web.platform.setDocumentTitle
+import com.pynapli.web.platform.signalAppPainted
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -183,7 +192,25 @@ fun main() {
         }
     }
 
+    // Compose resources (the Manrope fonts, the map style) come from the site root, so deep links work.
+    configurePynapliWebResources()
+
     ComposeViewport(viewportContainerId = "pynapli-app") {
+        // UI-2: nothing is drawn until Manrope is in (or FONT_WAIT_MS passes), while index.html keeps
+        // the boot splash over the canvas, so there is no fallback-font frame and no visible swap.
+        val fontsReady = rememberPynapliFontsReady()
+        var waitedTooLong by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) {
+            delay(FONT_WAIT_MS)
+            waitedTooLong = true
+        }
+        if (!fontsReady && !waitedTooLong) return@ComposeViewport
+        LaunchedEffect(Unit) {
+            // Two frames: the first lays out with the resolved family, the second is on screen.
+            withFrameNanos { }
+            withFrameNanos { }
+            signalAppPainted()
+        }
         WithBrowserTextScale {
             Box(modifier = Modifier.fillMaxSize()) {
                 WebAppContent(graph, router, locationAdapter, mediaPicker)
@@ -228,6 +255,13 @@ private fun WithBrowserTextScale(content: @androidx.compose.runtime.Composable (
     val density = LocalDensity.current
     CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale * textScale), content = content)
 }
+
+/**
+ * How long the first paint waits for the brand font before drawing with the fallback face. Fonts
+ * normally arrive with the wasm bundle's own download; this only bounds a slow or failed fetch.
+ * index.html lifts its splash on its own a little after this as a backstop.
+ */
+private const val FONT_WAIT_MS = 3_000L
 
 /**
  * Bottom inset for the install pill at Compact.

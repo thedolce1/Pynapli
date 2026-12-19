@@ -98,18 +98,6 @@ object PynapliShape {
     val PillShape = RoundedCornerShape(Pill)
 }
 
-/** Type sizes (sp). Pair with weights at the call site / Material typography. */
-object PynapliType {
-    val Display = 32.sp
-    val Title = 22.sp
-    val Section = 18.sp
-    val Body = 16.sp
-    val BodySmall = 14.sp
-    val Label = 13.sp
-    val Caption = 12.sp
-    val Micro = 11.sp
-}
-
 /**
  * Bottom-sheet layout tokens. Every modal sheet consumes these via the `PynapliBottomSheet`
  * scaffold (design/PynapliSheet.kt) so padding, section rhythm, and tall-sheet height match

@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -21,7 +22,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.icons.Icons
@@ -121,8 +121,7 @@ fun PynapliPill(
         Text(
             text = text,
             color = labelColor,
-            fontSize = PynapliType.Caption,
-            fontWeight = FontWeight.Medium,
+            style = MaterialTheme.typography.labelMedium,
             maxLines = 1,
             softWrap = false,
         )

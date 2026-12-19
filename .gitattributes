@@ -14,6 +14,7 @@
 *.apk binary
 *.keystore binary
 *.jks binary
+*.ttf binary
 
 # Vendored third-party bundles: keep their bytes exactly as released (checked by
 # scripts/check-web-tokens.ps1 against webApp/vendor-maplibre.sha256).
