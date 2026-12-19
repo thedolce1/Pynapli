@@ -346,7 +346,7 @@ private fun ComposeUiTest.setStoreContent(
             }
         }
     setContent {
-        PynapliTheme(themeMode = "dark") {
+        PynapliTheme {
             CompositionLocalProvider(LocalUriHandler provides recordingUriHandler) {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     StoreScreen(stateHolder = stateHolder)
