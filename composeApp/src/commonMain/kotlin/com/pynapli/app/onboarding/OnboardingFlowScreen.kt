@@ -17,7 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -308,13 +307,12 @@ private fun DobStep(
     }
     StepError(state.errorMessage)
     Spacer(modifier = Modifier.height(24.dp))
-    Button(
+    PynapliButton(
+        text = "Next",
         onClick = onConfirmDob,
+        modifier = Modifier.fillMaxWidth(),
         enabled = state.dobComplete,
-        modifier = Modifier.fillMaxWidth().handCursor(enabled = state.dobComplete),
-    ) {
-        Text("Next")
-    }
+    )
     Spacer(modifier = Modifier.height(10.dp))
     TextButton(onClick = onCancelToSignIn, modifier = Modifier.handCursor()) {
         Text("Already have an account? Sign in")
@@ -420,12 +418,7 @@ private fun UnderageStopStep(
                 "We can't create an account for the birthday you entered.",
     )
     Spacer(modifier = Modifier.height(28.dp))
-    Button(
-        onClick = onGoBack,
-        modifier = Modifier.fillMaxWidth().handCursor(),
-    ) {
-        Text("Go back")
-    }
+    PynapliButton(text = "Go back", onClick = onGoBack, modifier = Modifier.fillMaxWidth())
     Spacer(modifier = Modifier.height(10.dp))
     TextButton(onClick = onCancelToSignIn, modifier = Modifier.handCursor()) {
         Text("Back to sign in")
