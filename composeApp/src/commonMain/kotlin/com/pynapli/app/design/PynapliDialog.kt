@@ -134,6 +134,8 @@ fun PynapliDialog(
                         CompositionLocalProvider(
                             LocalContentColor provides PynapliColors.TextSecondary,
                             LocalTextStyle provides MaterialTheme.typography.bodyMedium,
+                            // The card is SurfaceRaised, so a field here is an inset well, not a box that vanishes.
+                            LocalPynapliTextFieldFill provides PynapliColors.Black,
                         ) {
                             if (body != null) {
                                 Text(

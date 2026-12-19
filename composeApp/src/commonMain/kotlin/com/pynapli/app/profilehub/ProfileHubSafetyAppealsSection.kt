@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -16,6 +15,7 @@ import androidx.compose.ui.Modifier
 import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliButtonStyle
 import com.pynapli.app.design.PynapliDialog
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Security
@@ -111,10 +111,11 @@ private fun AppealRestrictionDialog(
             )
         },
     ) {
-        OutlinedTextField(
+        PynapliTextField(
             value = reason,
             onValueChange = { reason = it.take(APPEAL_REASON_MAX_LENGTH) },
-            label = { Text("What happened?") },
+            label = "What happened?",
+            counter = "${reason.length}/$APPEAL_REASON_MAX_LENGTH",
             minLines = 3,
             modifier = Modifier.fillMaxWidth(),
         )

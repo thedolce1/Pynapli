@@ -9,10 +9,9 @@ import com.pynapli.app.design.icons.filled.Visibility
 import com.pynapli.app.design.icons.filled.VisibilityOff
 
 /**
- * Show/hide trailing icon for password fields. Use as `trailingIcon` on every password
- * OutlinedTextField (sign-in, signup stepper, future change-password) so the affordance
- * stays consistent; pair with `VisualTransformation.None` / `PasswordVisualTransformation()`
- * on the field itself.
+ * Show/hide trailing icon for password fields, built into [PynapliPasswordTextField] (sign-in, the
+ * sign-up stepper, change password, Confirm it's you) so the affordance stays consistent. Its label
+ * says what a tap does ("Show password" / "Hide password"), and it carries the hand cursor.
  */
 @Composable
 fun PynapliPasswordVisibilityToggle(

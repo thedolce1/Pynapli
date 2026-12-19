@@ -1,8 +1,6 @@
 package com.pynapli.app.profilehub
 
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -20,6 +18,7 @@ import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliButtonStyle
 import com.pynapli.app.design.PynapliConfirmDialog
 import com.pynapli.app.design.PynapliDialog
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.media.MediaAlbumsUiState
 import com.pynapli.app.messages.MessagesUiState
 import com.pynapli.app.profilelink.ProfileLinksUiState
@@ -539,10 +538,10 @@ private fun DeleteAccountDialog(
             )
         },
     ) {
-        OutlinedTextField(
+        PynapliTextField(
             value = confirmation,
             onValueChange = onConfirmationChanged,
-            label = { Text("Type DELETE") },
+            label = "Type DELETE",
             singleLine = true,
             enabled = !isDeleting,
             modifier = Modifier.fillMaxWidth(),

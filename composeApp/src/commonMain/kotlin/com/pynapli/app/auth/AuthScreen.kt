@@ -13,17 +13,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -34,14 +28,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.PynapliMaxWidthColumn
-import com.pynapli.app.design.PynapliPasswordVisibilityToggle
+import com.pynapli.app.design.PynapliPasswordTextField
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 import com.pynapli.shared.auth.SocialProvider
 
@@ -142,10 +135,10 @@ fun AuthScreen(
         val passwordFocus = remember { FocusRequester() }
         // Email -> (code) -> password -> submit; asking for a reset code submits from the email.
         val emailLeadsToSubmit = resetting && !state.resetCodeSent
-        OutlinedTextField(
+        PynapliTextField(
             value = state.email,
             onValueChange = onEmailChanged,
-            label = { Text("Email") },
+            label = "Email",
             singleLine = true,
             enabled = !state.isSubmitting && !(resetting && state.resetCodeSent),
             keyboardOptions =
@@ -158,7 +151,6 @@ fun AuthScreen(
                     onNext = { runCatching { passwordFocus.requestFocus() } },
                     onDone = { if (!state.isSubmitting) onSubmit() },
                 ),
-            colors = authTextFieldColors(),
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -179,15 +171,14 @@ fun AuthScreen(
             Spacer(modifier = Modifier.height(12.dp))
             // Shown in the clear, like the sign-up code: an 8-digit code is read off another screen.
             LaunchedEffect(Unit) { runCatching { codeFocus.requestFocus() } }
-            OutlinedTextField(
+            PynapliTextField(
                 value = state.resetCode,
                 onValueChange = onResetCodeChanged,
-                label = { Text("8-digit code") },
+                label = "8-digit code",
                 singleLine = true,
                 enabled = !state.isSubmitting,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
                 keyboardActions = KeyboardActions(onNext = { runCatching { passwordFocus.requestFocus() } }),
-                colors = authTextFieldColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -199,20 +190,13 @@ fun AuthScreen(
         if (!resetting || state.resetCodeSent) {
             Spacer(modifier = Modifier.height(12.dp))
 
-            var passwordVisible by rememberSaveable { mutableStateOf(false) }
-            OutlinedTextField(
+            PynapliPasswordTextField(
                 value = state.password,
                 onValueChange = onPasswordChanged,
-                label = { Text(if (resetting) "New password" else "Password") },
-                singleLine = true,
+                label = if (resetting) "New password" else "Password",
                 enabled = !state.isSubmitting,
-                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                trailingIcon = {
-                    PynapliPasswordVisibilityToggle(visible = passwordVisible) { passwordVisible = !passwordVisible }
-                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { if (!state.isSubmitting) onSubmit() }),
-                colors = authTextFieldColors(),
                 modifier =
                     Modifier
                         .fillMaxWidth()
@@ -253,13 +237,12 @@ fun AuthScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
             } else {
-                OutlinedTextField(
+                PynapliTextField(
                     value = state.appealReason,
                     onValueChange = onAppealReasonChanged,
-                    label = { Text("Why should we take another look?") },
+                    label = "Why should we take another look?",
                     minLines = 3,
                     enabled = !state.isSubmitting,
-                    colors = authTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
@@ -352,15 +335,3 @@ fun AuthScreen(
         }
     }
 }
-
-@Composable
-private fun authTextFieldColors() =
-    OutlinedTextFieldDefaults.colors(
-        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-        focusedLabelColor = MaterialTheme.colorScheme.primary,
-        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        cursorColor = MaterialTheme.colorScheme.primary,
-    )

@@ -20,8 +20,6 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -33,7 +31,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -41,6 +41,7 @@ import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliLayout
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliShape
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.CalendarMonth
@@ -427,41 +428,30 @@ private fun BirthdateField(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 5.dp),
     ) {
-        OutlinedTextField(
+        PynapliTextField(
             value = parsed?.let { formatBirthdate(it) } ?: "",
             onValueChange = {},
+            // Read-only, not disabled: the date keeps the normal text colour. The overlay below takes
+            // the taps and the keyboard focus, so the field itself never takes focus.
             readOnly = true,
-            enabled = false,
-            label = { Text("Birthdate") },
-            placeholder = { Text("Select your birthdate") },
+            singleLine = true,
+            label = "Birthdate",
+            placeholder = "Select your birthdate",
             trailingIcon = if (locked) null else ({ Icon(Icons.Filled.CalendarMonth, contentDescription = null) }),
-            supportingText =
-                when {
-                    errorMessage != null -> ({ Text(errorMessage, color = MaterialTheme.colorScheme.error) })
-                    locked -> ({ Text("Contact support to change your birthdate") })
-                    else -> null
-                },
-            colors =
-                OutlinedTextFieldDefaults.colors(
-                    disabledTextColor = MaterialTheme.colorScheme.onSurface,
-                    disabledBorderColor = MaterialTheme.colorScheme.outline,
-                    disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    disabledTrailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    disabledSupportingTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            modifier = Modifier.fillMaxWidth(),
+            supportingText = if (errorMessage == null && locked) "Contact support to change your birthdate" else null,
+            errorText = errorMessage,
+            modifier = Modifier.fillMaxWidth().focusProperties { canFocus = false },
         )
-        // A disabled TextField does not take clicks, so an overlay opens the picker for the whole field.
+        // A read-only field takes no click, so an overlay opens the picker for the whole field.
         // A locked (age-verified) birthdate has no overlay: nothing to pick.
         if (!locked) {
             Box(
                 modifier =
                     Modifier
                         .matchParentSize()
-                        .clip(PynapliShape.SmallShape)
+                        .clip(PynapliShape.CardShape)
                         .handCursor()
-                        .clickable { showPicker = true },
+                        .clickable(onClickLabel = "Choose birthdate", role = Role.Button) { showPicker = true },
             )
         }
     }

@@ -113,6 +113,29 @@ object PynapliDialogTokens {
 }
 
 /**
+ * `PynapliTextField` tokens (design/PynapliTextField.kt, docs/DESIGN_SPEC.md "Text fields"). The
+ * filled box is at least [MinHeight] tall (one bodyLarge line plus [VerticalPadding] above and below),
+ * so a single-line field is a full 48dp touch target. [SELECTION_ALPHA] is the only alpha a field uses:
+ * the selected-text highlight is the accent at this strength.
+ */
+object PynapliTextFieldTokens {
+    val MinHeight = 48.dp
+    val MinWidth = 120.dp // only when the caller gives no width; every call site passes one
+    val BorderWidth = 1.dp
+    val HorizontalPadding = 14.dp
+    val VerticalPadding = 12.dp
+    val IconGap = 10.dp // a leading icon to the text
+    val TrailingEndPadding = 4.dp // outside the 48dp trailing slot, which centres the icon or IconButton
+    val LabelGap = 6.dp // label to box
+    val SupportingGap = 4.dp // box to the supporting / error / counter row
+    val SupportingHorizontalPadding = 4.dp
+    val ErrorIconSize = 14.dp
+    val ErrorIconGap = 4.dp
+    val CounterGap = 8.dp
+    const val SELECTION_ALPHA = 0.35f
+}
+
+/**
  * `PynapliMenu` tokens (design/PynapliMenu.kt, docs/DESIGN_SPEC.md "Menus"). The menu sits on a
  * raised surface with a hairline border, like the sheets and dialogs, instead of a Material tonal
  * tint; the shadow stays at the light Material default.

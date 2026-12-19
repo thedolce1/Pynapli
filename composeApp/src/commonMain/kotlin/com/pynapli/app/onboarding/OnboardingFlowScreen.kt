@@ -20,8 +20,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,8 +44,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -58,8 +54,9 @@ import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.PynapliMaxWidthColumn
 import com.pynapli.app.design.PynapliMotion
-import com.pynapli.app.design.PynapliPasswordVisibilityToggle
+import com.pynapli.app.design.PynapliPasswordTextField
 import com.pynapli.app.design.PynapliShape
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.PynapliWindowSizeClass
 import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.design.handCursor
@@ -394,14 +391,13 @@ private fun DobField(
     onImeAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    OutlinedTextField(
+    PynapliTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
+        label = label,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = imeAction),
         keyboardActions = KeyboardActions(onNext = { onImeAction() }, onDone = { onImeAction() }),
-        colors = onboardingTextFieldColors(),
         modifier = modifier,
     )
 }
@@ -508,15 +504,14 @@ private fun AccountStep(
     Spacer(modifier = Modifier.height(20.dp))
     val emailFocus = rememberAutoFocusRequester()
     val passwordFocus = remember { FocusRequester() }
-    OutlinedTextField(
+    PynapliTextField(
         value = state.email,
         onValueChange = onEmailChanged,
-        label = { Text("Email") },
+        label = "Email",
         singleLine = true,
         enabled = !state.isSubmitting,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, imeAction = ImeAction.Next),
         keyboardActions = KeyboardActions(onNext = { passwordFocus.requestFocus() }),
-        colors = onboardingTextFieldColors(),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -525,21 +520,14 @@ private fun AccountStep(
                 .autofillContentType(ContentType.NewUsername + ContentType.EmailAddress),
     )
     Spacer(modifier = Modifier.height(12.dp))
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
-    OutlinedTextField(
+    PynapliPasswordTextField(
         value = state.password,
         onValueChange = onPasswordChanged,
-        label = { Text("Password") },
-        supportingText = { Text("At least ${OnboardingStateHolder.MIN_PASSWORD_LENGTH} characters") },
-        singleLine = true,
+        label = "Password",
+        supportingText = "At least ${OnboardingStateHolder.MIN_PASSWORD_LENGTH} characters",
         enabled = !state.isSubmitting,
-        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-        trailingIcon = {
-            PynapliPasswordVisibilityToggle(visible = passwordVisible) { passwordVisible = !passwordVisible }
-        },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { if (!state.isSubmitting) onSubmitAccount() }),
-        colors = onboardingTextFieldColors(),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -596,15 +584,14 @@ private fun VerifyEmailStep(
     val codeFocus = rememberAutoFocusRequester()
     // The holder submits the code on its own at six digits (OnboardingStateHolder.updateSignupCode);
     // Done / Enter submits a shorter one so its "6-digit code" error shows.
-    OutlinedTextField(
+    PynapliTextField(
         value = state.signupCode,
         onValueChange = onSignupCodeChanged,
-        label = { Text("6-digit code") },
+        label = "6-digit code",
         singleLine = true,
         enabled = !state.isSubmitting && !state.signupAttemptsSpent,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { if (!state.isSubmitting) onVerifySignupCode() }),
-        colors = onboardingTextFieldColors(),
         modifier =
             Modifier
                 .fillMaxWidth()
@@ -786,19 +773,16 @@ private fun ProfileStep(
     }
     StepError(mediaState.errorMessage)
     Spacer(modifier = Modifier.height(20.dp))
-    OutlinedTextField(
+    PynapliTextField(
         value = state.displayName,
         onValueChange = onDisplayNameChanged,
-        label = { Text("Display name") },
-        supportingText = {
-            Text("${state.displayName.length}/${OnboardingStateHolder.DISPLAY_NAME_MAX_LENGTH}")
-        },
+        label = "Display name",
+        counter = "${state.displayName.length}/${OnboardingStateHolder.DISPLAY_NAME_MAX_LENGTH}",
         singleLine = true,
         enabled = !state.isSubmitting,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         keyboardActions =
             KeyboardActions(onDone = { if (!busy) onFinishProfile() }),
-        colors = onboardingTextFieldColors(),
         modifier = Modifier.fillMaxWidth(),
     )
     Spacer(modifier = Modifier.height(12.dp))
@@ -930,18 +914,6 @@ private fun SubmittingButton(
         isLoading = isSubmitting,
     )
 }
-
-@Composable
-private fun onboardingTextFieldColors() =
-    OutlinedTextFieldDefaults.colors(
-        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-        focusedLabelColor = MaterialTheme.colorScheme.primary,
-        unfocusedLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        cursorColor = MaterialTheme.colorScheme.primary,
-    )
 
 private val progressSteps =
     listOf(

@@ -31,6 +31,11 @@
 # dialogs and menus; UI-4 migrated every call site, so this list should stay empty. Same contract as the
 # button warning: it prints, and never changes the exit code.
 #
+# Warn-only (slice UI-5, flips with the others in UI-32): material3 OutlinedTextField / TextField outside
+# design/. PynapliTextField / PynapliPasswordTextField (design/PynapliTextField.kt) are the app's text
+# inputs; the chat composer (UI-18) and the Tonight / Safety / Venue forms (UI-22) migrate in their own
+# slices, so until then this lists them. Same contract: it prints, and never changes the exit code.
+#
 # Escape hatch: put `token-guard:allow` in a comment on the offending line, for the rare value that
 # is genuinely not a palette/shape decision (e.g. a pure-black text drop shadow, which is an
 # occlusion effect). Greppable, so the exceptions stay reviewable.
@@ -84,6 +89,8 @@ $materialButton = "(?<![\w.])(Button|TextButton|OutlinedButton|FilledTonalButton
 $materialButtonImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|Button|TextButton|OutlinedButton|FilledTonalButton|ElevatedButton)\s*$"
 $materialPopup = "(?<![\w.])(AlertDialog|BasicAlertDialog|DropdownMenu|DropdownMenuItem)\("
 $materialPopupImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|AlertDialog|BasicAlertDialog|DropdownMenu|DropdownMenuItem)\s*$"
+$materialTextField = "(?<![\w.])(OutlinedTextField|TextField)\("
+$materialTextFieldImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|OutlinedTextField|TextField)\s*$"
 
 # Index of the ")" closing the "(" at $open. Paren counting only; argument lists here carry no
 # unbalanced parens inside strings.
@@ -101,6 +108,7 @@ $scanned = 0
 $buttonWarnings = @()
 $buttonScanErrors = @()
 $popupWarnings = @()
+$textFieldWarnings = @()
 $emptyRoots = @()
 
 foreach ($root in $roots) {
@@ -222,6 +230,31 @@ foreach ($root in $roots) {
             } catch {
                 $buttonScanErrors += "$($relative.TrimStart("\", "/")) (dialog/menu scan): $($_.Exception.Message)"
             }
+
+            # Warn-only (UI-5): material3 text fields that should be PynapliTextField.
+            try {
+                if ($text -match $materialTextFieldImport) {
+                    $kinds = @()
+                    foreach ($match in [regex]::Matches($text, $materialTextField)) {
+                        $lineIndex = ($text.Substring(0, $match.Index) -split "`n").Count - 1
+                        $current = $lines[$lineIndex]
+                        $above = if ($lineIndex -ge 1) { $lines[$lineIndex - 1] } else { "" }
+                        if ($current.TrimStart().StartsWith("//") -or $current.TrimStart().StartsWith("*") -or $current -match "\bfun\s+\w+\(") { continue }
+                        if ($current -match "token-guard:allow" -or $above -match "token-guard:allow") { continue }
+                        $kinds += $match.Groups[1].Value
+                    }
+                    if (@($kinds).Count -gt 0) {
+                        $breakdown = @($kinds | Group-Object | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ", "
+                        $textFieldWarnings += [pscustomobject]@{
+                            File      = $relative.TrimStart("\", "/")
+                            Count     = @($kinds).Count
+                            Breakdown = $breakdown
+                        }
+                    }
+                }
+            } catch {
+                $buttonScanErrors += "$($relative.TrimStart("\", "/")) (text field scan): $($_.Exception.Message)"
+            }
         }
     if ($scanned -eq $scannedBefore) { $emptyRoots += $root }
 }
@@ -230,7 +263,7 @@ if ($emptyRoots) {
     throw "Compose token check scanned 0 files under $($emptyRoots -join ', ') - refusing to report a pass."
 }
 
-# Warn-only reports (buttons UI-3, dialogs/menus UI-4; become failures in UI-32). Printed before the failure check so it shows on
+# Warn-only reports (buttons UI-3, dialogs/menus UI-4, text fields UI-5; become failures in UI-32). Printed before the failure check so it shows on
 # both a pass and a fail, and never touches the exit code.
 try {
     if (@($buttonWarnings).Count -gt 0) {
@@ -247,6 +280,15 @@ try {
         Write-Host ""
         Write-Host ("Compose dialog/menu WARNING (warn-only until UI-32): {0} material3 AlertDialog/DropdownMenu call(s) outside design/ in {1} file(s); use PynapliDialog / PynapliConfirmDialog / PynapliMenu (design/):" -f $popupTotal, @($popupWarnings).Count) -ForegroundColor Yellow
         foreach ($w in (@($popupWarnings) | Sort-Object File)) {
+            Write-Host ("  {0}: {1} ({2})" -f $w.File, $w.Count, $w.Breakdown) -ForegroundColor DarkYellow
+        }
+        Write-Host ""
+    }
+    if (@($textFieldWarnings).Count -gt 0) {
+        $textFieldTotal = (@($textFieldWarnings) | Measure-Object -Property Count -Sum).Sum
+        Write-Host ""
+        Write-Host ("Compose text field WARNING (warn-only until UI-32): {0} material3 OutlinedTextField/TextField call(s) outside design/ in {1} file(s); use PynapliTextField / PynapliPasswordTextField (design/PynapliTextField.kt):" -f $textFieldTotal, @($textFieldWarnings).Count) -ForegroundColor Yellow
+        foreach ($w in (@($textFieldWarnings) | Sort-Object File)) {
             Write-Host ("  {0}: {1} ({2})" -f $w.File, $w.Count, $w.Breakdown) -ForegroundColor DarkYellow
         }
         Write-Host ""

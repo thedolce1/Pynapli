@@ -15,14 +15,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isShiftPressed
@@ -32,7 +30,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import com.pynapli.app.design.PynapliShape
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.automirrored.filled.Send
@@ -72,20 +70,20 @@ internal fun ProfileMessageComposer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
+            PynapliTextField(
                 value = composer.draft,
                 onValueChange = composer.onDraftChange,
                 enabled = !composer.isSending,
+                // The send failure itself is the line under the row, beside which the send button stays put.
                 isError = composer.errorMessage != null,
-                placeholder = { Text("Say something…") },
-                shape = PynapliShape.CardShape,
+                placeholder = "Say something…",
                 maxLines = 3,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { if (composer.canSend) composer.onSend() }),
+                focusRequester = focusRequester,
                 modifier =
                     Modifier
                         .weight(1f)
-                        .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
                         .testTag(ProfileComposerTags.FIELD)
                         // Hardware keyboards: Enter sends, Shift+Enter breaks the line (as in a chat).
                         .onPreviewKeyEvent { event ->

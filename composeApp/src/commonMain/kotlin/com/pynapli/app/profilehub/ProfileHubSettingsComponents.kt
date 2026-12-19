@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -21,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.pynapli.app.design.PynapliTextField
 import com.pynapli.app.design.handCursor
 
 @Composable
@@ -31,14 +31,14 @@ internal fun ProfileTextField(
     supportingText: String? = null,
     singleLine: Boolean = true,
     minLines: Int = 1,
-    // Material colours the outline, label and supporting text with the theme's error colour.
+    // Draws the border, the supporting text (with an error icon) and the error semantics in Danger.
     isError: Boolean = false,
 ) {
-    OutlinedTextField(
+    PynapliTextField(
         value = value,
         onValueChange = onValueChange,
-        label = { Text(label) },
-        supportingText = supportingText?.let { { Text(it) } },
+        label = label,
+        supportingText = supportingText,
         isError = isError,
         singleLine = singleLine,
         minLines = minLines,
