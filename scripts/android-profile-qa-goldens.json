@@ -24,7 +24,7 @@
       }
     },
     "editTags": {
-      "requiredTexts": ["Boundaries", "Logistics"],
+      "requiredTexts": ["Logistics", "Hosts"],
       "forbiddenTexts": ["Something went wrong", "Verify your age to add lifestyle tags."],
       "image": {
         "minWidth": 700,

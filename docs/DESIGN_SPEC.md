@@ -17,10 +17,13 @@ Token **values** live in code, not here:
   objects and must not re-hardcode hexes. The scheme fills every Material role (surfaceContainer*, secondary*, tertiary*, *Container, inverse*,
   outlineVariant, scrim, transparent surfaceTint) so stock components never show Material's baseline
   lavender, and `MaterialTheme.shapes` is built from `PynapliShape`.
-- Spacing, layout, widths, header, shapes, type, sheets, motion, grid tile and swipe card:
+- Spacing, layout, widths, header, shapes, sheets, motion, grid tile and swipe card:
   `design/PynapliDimens.kt` (`PynapliSpacing`, `PynapliLayout`, `PynapliContentWidth`,
-  `PynapliHeaderTokens`, `PynapliShape`, `PynapliType`, `PynapliSheetTokens`, `PynapliMotion`,
+  `PynapliHeaderTokens`, `PynapliShape`, `PynapliSheetTokens`, `PynapliMotion`,
   `GridTileTokens`, `SwipeCardTokens`).
+- Type: the Material `Typography` in `design/PynapliTheme.kt` is the **only** type scale (UI-2
+  deleted the parallel `PynapliType` sizes). Use `MaterialTheme.typography.<role>`; a call site may
+  override weight or colour, not the family.
 - The marketing site mirrors the load-bearing hexes in `web/src/styles/global.css`;
   `scripts/check-web-tokens.ps1` fails when they diverge from `PynapliColors.kt`. The same script
   checks the brand copies outside Compose (PWA `index.html` theme-color, boot background, boot mark
@@ -63,8 +66,23 @@ Rules:
   Use `PynapliSpacing` / `PynapliLayout` where a shared rhythm applies (screen padding is
   `PynapliLayout.ScreenPadding`), hand-tune inside components, don't snap existing screens to a
   scale, and **don't** add a spacing rule to the token guard. The Grid stays denser on purpose.
-- Type: neutral sans-serif, `sp` units, no negative letter spacing, no viewport-scaled type,
-  compact labels on dense surfaces; large text only for onboarding, match and major empty states.
+- Type: **Manrope** (founder 2026-12-18, UI-2), the same face as pynapli.com, so the app and the
+  site read as one brand. Four static weights ship as Compose resources in commonMain
+  (`composeResources/font/manrope_regular|medium|semibold|bold.ttf`, SIL OFL 1.1, licence in
+  `composeResources/files/licenses/manrope-OFL.txt`), routed through `design/PynapliTypeface.kt`
+  into every `Typography` role. Use only Normal, Medium, SemiBold and Bold; Light/ExtraLight/Thin
+  or ExtraBold/Black would be substituted by font matching, so don't ask for them, and there is no
+  italic (don't use `FontStyle.Italic`; it would be a synthesized slant). A `style =` built from a
+  bare `TextStyle(...)` replaces the theme style and drops the family: start from a typography role
+  or add `MaterialTheme.typography.<role>.fontFamily`. On the web the
+  shell reads the four files' bytes itself (`rememberPynapliWebFontFamily`; Compose 1.11's
+  `Font(resource)` turns a failed fetch into an uncaught exception there) and provides the family to
+  every `PynapliTheme`, the install pill included; a missing or non-font file gives the default face,
+  never an error. It draws nothing and keeps the boot splash up (absorbing taps) until the family is
+  in (3 s cap, then the fallback face), so there is no visible font swap. The service worker
+  precaches the four files for offline launches. `sp` units, no
+  negative letter spacing, no viewport-scaled type, compact labels on dense surfaces; large text
+  only for onboarding, match and major empty states.
 
 ## Pointer, keyboard and wide windows
 

@@ -286,7 +286,8 @@ internal fun ProfileHero(
                             text = value.toString(),
                             color = PynapliColors.OnPhotoSecondary,
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Light,
+                            // Manrope ships Normal..Bold only (UI-2); Normal is the lightest real weight.
+                            fontWeight = FontWeight.Normal,
                         )
                     }
                     if (verified) {

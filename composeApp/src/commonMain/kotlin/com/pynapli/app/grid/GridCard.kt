@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,8 +64,13 @@ import com.pynapli.shared.distance.formatDistanceForUnit
 private val OnPhotoCaptionShadow = Color.Black.copy(alpha = 0.55f) // token-guard:allow
 
 // Subtle drop shadow so the compact captions stay legible directly on photos.
-private val OnPhotoCaptionStyle =
+private val OnPhotoCaptionShadowStyle =
     TextStyle(shadow = Shadow(color = OnPhotoCaptionShadow, offset = Offset(0f, 1f), blurRadius = 3f))
+
+// A style passed to Text replaces the theme's, so the brand family (Manrope, UI-2) is added back here;
+// sizes and weights stay per call site and the line height stays the font's own, as before.
+@Composable
+private fun onPhotoCaptionStyle(): TextStyle = OnPhotoCaptionShadowStyle.copy(fontFamily = MaterialTheme.typography.labelMedium.fontFamily)
 
 @Composable
 internal fun GridProfileTile(
@@ -206,7 +212,7 @@ internal fun GridProfileTile(
                     text = activeAgoLabel,
                     color = PynapliColors.OnPhotoSecondary,
                     fontSize = GridTileTokens.MetaTextSize,
-                    style = OnPhotoCaptionStyle,
+                    style = onPhotoCaptionStyle(),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag(GridCardTags.activeAgoTag(card.id)),
@@ -240,7 +246,7 @@ private fun GridTileCaptionRow(
                 color = PynapliColors.TextPrimary,
                 fontSize = GridTileTokens.NameTextSize,
                 fontWeight = FontWeight.SemiBold,
-                style = OnPhotoCaptionStyle,
+                style = onPhotoCaptionStyle(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
@@ -274,7 +280,7 @@ private fun GridTileCaptionRow(
                 text = distance,
                 color = PynapliColors.OnPhotoSecondary,
                 fontSize = GridTileTokens.MetaTextSize,
-                style = OnPhotoCaptionStyle,
+                style = onPhotoCaptionStyle(),
                 maxLines = 1,
                 overflow = TextOverflow.Clip,
             )

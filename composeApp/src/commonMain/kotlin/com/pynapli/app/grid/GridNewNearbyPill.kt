@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -30,7 +31,6 @@ import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliMotion
 import com.pynapli.app.design.PynapliShape
-import com.pynapli.app.design.PynapliType
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.ArrowUpward
@@ -108,7 +108,8 @@ internal fun GridNewNearbyPill(
             Text(
                 text = shownLabel,
                 color = PynapliColors.TextInverse,
-                fontSize = PynapliType.Caption,
+                // labelMedium's size on the inherited line box, so the pill keeps its height (UI-2).
+                fontSize = MaterialTheme.typography.labelMedium.fontSize,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
             )
