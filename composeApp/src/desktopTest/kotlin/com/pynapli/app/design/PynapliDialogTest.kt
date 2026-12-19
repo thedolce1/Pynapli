@@ -162,6 +162,7 @@ class PynapliDialogTest {
 
             onNodeWithText("Cancel").assertIsFocused()
         }
+
     @Test
     fun aBusyConfirmBlocksADoubleConfirmAndCancel() =
         runComposeUiTest {
@@ -211,7 +212,14 @@ class PynapliDialogTest {
                 PynapliTheme {
                     PynapliDialog(onDismiss = { dismisses += 1 }, title = "Saving", dismissible = dismissible) {
                         val focus = remember { FocusRequester() }
-                        Box(modifier = Modifier.size(48.dp).focusRequester(focus).focusable().testTag(FIELD))
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .focusRequester(focus)
+                                    .focusable()
+                                    .testTag(FIELD),
+                        )
                         LaunchedEffect(Unit) { focus.requestFocus() }
                     }
                 }
