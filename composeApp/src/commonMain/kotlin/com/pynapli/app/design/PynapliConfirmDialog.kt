@@ -23,8 +23,9 @@ import androidx.compose.ui.focus.focusRequester
  * double confirm), the other actions are disabled, and back, Esc and an outside tap do nothing.
  *
  * On a keyboard-likely (Medium+) window the dialog opens with focus on the confirm, so Enter
- * confirms; for a [destructive] dialog focus starts on Cancel instead, so a stray Enter never blocks
- * or deletes. Phones never move focus.
+ * confirms; when [initialFocusOnCancel] (the default for a [destructive] dialog, and set by any caller
+ * whose confirm can't be undone, like the one-time gender change) focus starts on Cancel instead, so a
+ * stray Enter never commits it. Phones never move focus.
  */
 @Composable
 fun PynapliConfirmDialog(
@@ -41,6 +42,8 @@ fun PynapliConfirmDialog(
     onSecondary: (() -> Unit)? = null,
     // Optional controls under the body (e.g. Block's "Also block {partner}" tick).
     extraContent: (@Composable () -> Unit)? = null,
+    // Start keyboard focus on Cancel: for any confirm that can't be undone, red or not.
+    initialFocusOnCancel: Boolean = destructive,
 ) {
     val wide = currentPynapliWindowSizeClass() != PynapliWindowSizeClass.Compact
     val initialFocus = remember { FocusRequester() }
@@ -64,7 +67,7 @@ fun PynapliConfirmDialog(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .then(if (destructive) Modifier else Modifier.focusRequester(initialFocus)),
+                        .then(if (initialFocusOnCancel) Modifier else Modifier.focusRequester(initialFocus)),
             )
             if (secondaryLabel != null && onSecondary != null) {
                 PynapliButton(
@@ -83,7 +86,7 @@ fun PynapliConfirmDialog(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .then(if (destructive) Modifier.focusRequester(initialFocus) else Modifier),
+                        .then(if (initialFocusOnCancel) Modifier.focusRequester(initialFocus) else Modifier),
             )
             LaunchedEffect(wide) {
                 // runCatching: a requester that is not attached yet (or a platform that refuses focus) is not an error.

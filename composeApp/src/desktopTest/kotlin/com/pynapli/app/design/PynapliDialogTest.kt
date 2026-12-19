@@ -143,6 +143,26 @@ class PynapliDialogTest {
         }
 
     @Test
+    fun anIrreversibleNonRedConfirmCanStartFocusOnCancel() =
+        runComposeUiTest {
+            // The one-time gender change isn't styled red but can't be undone, so it opts in.
+            setContent {
+                PynapliTheme {
+                    PynapliConfirmDialog(
+                        title = "Change your gender to Woman?",
+                        body = "You can't change it again in the app.",
+                        confirmLabel = "Change",
+                        onConfirm = {},
+                        onDismiss = {},
+                        initialFocusOnCancel = true,
+                    )
+                }
+            }
+            waitForIdle()
+
+            onNodeWithText("Cancel").assertIsFocused()
+        }
+    @Test
     fun aBusyConfirmBlocksADoubleConfirmAndCancel() =
         runComposeUiTest {
             var busy by mutableStateOf(false)

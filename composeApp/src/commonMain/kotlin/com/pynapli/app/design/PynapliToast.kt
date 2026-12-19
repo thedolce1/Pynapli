@@ -135,6 +135,16 @@ class PynapliToastHostState {
     fun dismiss() {
         dismissed?.complete(Unit)
     }
+
+    /**
+     * Takes [event] down if it is still the one shown, and says whether this call did it. An exiting
+     * card stays tappable for its exit animation, so a second tap (or a tap that lands on the old card
+     * after the next toast took over) gets false and must not run the action again.
+     */
+    fun dismiss(event: PynapliToastEvent): Boolean {
+        if (current !== event) return false
+        return dismissed?.complete(Unit) == true
+    }
 }
 
 /** Collects [bus] and shows each toast in turn. The app composes this once (`PynapliApp`). */
@@ -191,8 +201,7 @@ fun PynapliToastHost(
                 PynapliToastCard(
                     event = event,
                     onAction = {
-                        state.dismiss()
-                        event.onAction?.invoke()
+                        if (state.dismiss(event)) event.onAction?.invoke()
                     },
                 )
             }

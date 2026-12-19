@@ -149,6 +149,8 @@ fun ProfileHubScreen(
                 onConfirm = { scope.launch { stateHolder.confirmGenderChange() } },
                 onDismiss = stateHolder::dismissGenderChangeConfirm,
                 isBusy = state.isSaving,
+                // One-time and irreversible in the app: a stray Enter must not commit it.
+                initialFocusOnCancel = true,
             )
         }
     } else if (state.privacyVisible) {
@@ -564,6 +566,7 @@ private fun AgeVerificationDialog(
     PynapliDialog(
         onDismiss = onDismiss,
         title = "Age verification",
+        dismissible = !state.isAgeVerificationMutating,
         body =
             when {
                 alreadyVerified -> "Your age verification is complete."
@@ -600,6 +603,7 @@ private fun AgeVerificationDialog(
                     text = "Cancel",
                     onClick = onDismiss,
                     style = PynapliButtonStyle.Dismissive,
+                    enabled = !state.isAgeVerificationMutating,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }

@@ -24,7 +24,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliMessageBand
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor

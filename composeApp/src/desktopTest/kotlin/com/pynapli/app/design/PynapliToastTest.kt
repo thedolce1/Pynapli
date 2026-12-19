@@ -9,8 +9,14 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 // UI-4: the app-wide toast. The clock is held (autoAdvance = false) so a toast can be read before its
 // auto-dismiss runs, then moved on by hand.
@@ -87,5 +93,27 @@ class PynapliToastTest {
             mainClock.advanceTimeBy(PynapliToastTokens.DURATION_MILLIS)
             onNodeWithText("First").assertDoesNotExist()
             onNodeWithText("Second").assertExists()
+        }
+
+    @Test
+    fun dismissingByEventWorksOnceAndNeverTakesDownTheNextToast() =
+        runBlocking {
+            // A second tap on an exiting card, or a tap on the old card after the next toast took over,
+            // must neither run the action twice nor dismiss the toast now showing.
+            val state = PynapliToastHostState()
+            val first = PynapliToastEvent(message = "Archived")
+            val shown = launch { state.show(first) }
+            yield()
+            assertTrue(state.dismiss(first))
+            assertFalse(state.dismiss(first))
+            shown.join()
+
+            val second = PynapliToastEvent(message = "Saved")
+            val next = launch { state.show(second) }
+            yield()
+            assertFalse(state.dismiss(first))
+            assertSame(second, state.current)
+            assertTrue(state.dismiss(second))
+            next.join()
         }
 }
