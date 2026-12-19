@@ -48,7 +48,7 @@ class StoreScreenInteractionTest {
             val stateHolder = StoreStateHolder(repository = repository, purchaseGateway = gateway)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         StoreScreen(stateHolder = stateHolder)
                     }
@@ -83,7 +83,7 @@ class StoreScreenInteractionTest {
             var dismissed = false
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         StorePaywallSheet(
                             stateHolder = stateHolder,

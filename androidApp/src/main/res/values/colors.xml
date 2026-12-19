@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-        The app background (PynapliColors.Black). Painted by the window before the first Compose
-        frame, so the pre-compose window, the boot splash and the session splash share one colour.
+        The app background (PynapliColors.Black, plum night). Painted by the window before the first
+        Compose frame, so the pre-compose window, the Android 12+ system splash (which falls back to
+        windowBackground), the boot splash and the session splash share one colour.
+        Must equal PynapliColors.Black: scripts/check-web-tokens.ps1 fails on drift.
     -->
-    <color name="pynapli_window_background">#0B0B0E</color>
+    <color name="pynapli_window_background">#150E1B</color>
 </resources>

@@ -144,7 +144,7 @@ const { showMoreLink = true } = Astro.props;
     aspect-ratio: 1;
     transform: translate(-50%, -50%);
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(255, 201, 40, 0.13), transparent 62%);
+    background: radial-gradient(circle, color-mix(in srgb, var(--gold) 13%, transparent), transparent 62%);
     pointer-events: none;
   }
   .pphone {
@@ -230,11 +230,11 @@ const { showMoreLink = true } = Astro.props;
     white-space: nowrap;
     font-size: 12px;
     font-weight: 700;
-    color: #1a1400;
+    color: var(--text-inverse);
     background: var(--gold);
     border-radius: 100px;
     padding: 7px 14px;
-    box-shadow: 0 10px 28px -10px rgba(255, 201, 40, 0.65);
+    box-shadow: 0 10px 28px -10px color-mix(in srgb, var(--gold) 65%, transparent);
   }
   @media (prefers-reduced-motion: no-preference) {
     .ptogether {

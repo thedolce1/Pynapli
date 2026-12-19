@@ -38,7 +38,7 @@ class SwipeEntryPointsTest {
         onUseBoost: (() -> Unit)? = null,
     ) {
         setContent {
-            PynapliTheme(themeMode = "dark") {
+            PynapliTheme {
                 // A 360 dp phone: the entries must fit beside the chips.
                 Box(modifier = Modifier.size(width = 360.dp, height = 800.dp)) {
                     SwipeScreenContent(

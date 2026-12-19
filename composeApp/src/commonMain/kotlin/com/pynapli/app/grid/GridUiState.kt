@@ -6,6 +6,7 @@ import com.pynapli.shared.network.dto.GridCardDto
 import com.pynapli.shared.network.dto.GridQueryRequestDto
 import com.pynapli.shared.network.dto.LinkedPartnerMiniDto
 import com.pynapli.shared.profile.ProfileTaxonomies
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Immutable
@@ -613,7 +614,11 @@ private val PARTNER_GENDER_MARKS: Map<String, String> =
 @Serializable
 enum class LinkedPartnerTone {
     Violet,
-    Gold,
+
+    // Was `Gold` until UI-1 (plum night): the old gold ring read as the honey-gold accent. The serial
+    // name stays "Gold" so grid snapshots already cached on disk still decode.
+    @SerialName("Gold")
+    Lilac,
     Pink,
     Teal,
     Sun,

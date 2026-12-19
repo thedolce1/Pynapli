@@ -34,13 +34,12 @@ class AppSettingsLegalLinksTest {
                 }
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     CompositionLocalProvider(LocalUriHandler provides recordingUriHandler) {
                         Box(modifier = Modifier.size(width = 420.dp, height = 760.dp)) {
                             AppSettingsContent(
                                 state = AppSettingsUiState(),
                                 onBack = {},
-                                onThemeModeChanged = {},
                                 onDistanceUnitChanged = {},
                                 onDiscreetIconChanged = {},
                                 onNotificationDetailChanged = {},
@@ -60,6 +59,11 @@ class AppSettingsLegalLinksTest {
                     }
                 }
             }
+
+            // Dark-only (2026-12-18): the Theme section is gone, so Units is the first section.
+            onNodeWithText("Units").assertExists()
+            onNodeWithText("Theme").assertDoesNotExist()
+            onNodeWithText("System").assertDoesNotExist()
 
             onNodeWithTag(AppSettingsTestTags.LIST).performScrollToNode(hasText("Place data: GeoNames (CC BY 4.0)"))
             onNodeWithText("Legal").assertExists()

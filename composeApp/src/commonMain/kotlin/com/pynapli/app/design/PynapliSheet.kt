@@ -104,7 +104,9 @@ fun PynapliBottomSheet(
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             shape = if (compactFullScreen) RectangleShape else PynapliShape.SheetShape,
             containerColor = containerColor,
-            contentColor = MaterialTheme.colorScheme.onSurface,
+            // A fixed token, not colorScheme.onSurface: the container is the fixed plum bg, so the
+            // content colour must not follow the Material scheme (dark text on plum in Light mode).
+            contentColor = PynapliColors.TextPrimary,
             dragHandle = if (compactFullScreen) null else ({ BottomSheetDefaults.DragHandle() }),
             modifier = modifier,
             properties = pynapliModalSheetProperties(secure),
@@ -139,7 +141,7 @@ fun PynapliBottomSheet(
                     Surface(
                         shape = PynapliShape.DialogShape,
                         color = containerColor,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = PynapliColors.TextPrimary,
                         border = BorderStroke(1.dp, PynapliColors.BorderSoft),
                         modifier =
                             modifier
@@ -166,7 +168,7 @@ fun PynapliBottomSheet(
                     )
                     Surface(
                         color = containerColor,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = PynapliColors.TextPrimary,
                         modifier =
                             modifier
                                 .align(Alignment.CenterEnd)

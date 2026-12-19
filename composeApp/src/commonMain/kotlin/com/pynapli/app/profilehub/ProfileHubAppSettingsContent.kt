@@ -31,7 +31,6 @@ import com.pynapli.shared.core.config.LegalLinks
 internal fun AppSettingsContent(
     state: AppSettingsUiState,
     onBack: () -> Unit,
-    onThemeModeChanged: (String) -> Unit,
     onDistanceUnitChanged: (String) -> Unit,
     onDiscreetIconChanged: (Boolean) -> Unit,
     onNotificationDetailChanged: (String) -> Unit,
@@ -79,19 +78,6 @@ internal fun AppSettingsContent(
                         isError = true,
                         onDismiss = onClearError,
                     )
-                }
-            }
-
-            item {
-                ProfileHubSection("Theme") {
-                    themeModeOptions.forEach { option ->
-                        DiscoveryStyleRow(
-                            label = option.label,
-                            value = option.value,
-                            selected = state.draft.themeMode == option.value,
-                            onSelected = onThemeModeChanged,
-                        )
-                    }
                 }
             }
 

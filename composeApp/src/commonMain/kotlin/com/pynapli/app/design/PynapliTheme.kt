@@ -1,49 +1,82 @@
 package com.pynapli.app.design
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Both schemes derive from the token objects so PynapliColors is the single source of truth:
+// Pynapli is dark-only (founder 2026-12-18, like Grindr): there is one scheme and no light or
+// system variant. The scheme derives from the token objects so PynapliColors is the single source of truth:
 // editing a token updates the Material scheme (and every MaterialTheme.colorScheme call site)
 // without re-hardcoding hexes. `onError` is set explicitly so destructive buttons render light
 // text on the danger red rather than Material's default dark maroon.
+//
+// The dark scheme fills EVERY Material role (UI-1, plum night). A role left at its default keeps
+// Material's baseline lavender/cool-grey, which leaked into stock dialogs (surfaceContainerHigh),
+// slider tracks and switch tracks (surfaceContainerHighest), filter chips and menus
+// (secondaryContainer, surfaceContainer). Container roles map onto the plum surface ladder, except
+// the two control-track roles (secondaryContainer, surfaceContainerHighest), which take the lighter
+// ControlTrack so slider tracks, switch tracks and selected chips stay visible on plum. There is
+// no secondary or tertiary brand hue, so those map to neutral plum fills with TextPrimary on top,
+// keeping honey gold for the one primary. `surfaceTint` is transparent so elevated Material surfaces
+// don't wash toward the accent.
 private val PynapliDarkColors: ColorScheme =
     darkColorScheme(
         primary = PynapliColors.Accent,
         onPrimary = PynapliColors.TextInverse,
+        primaryContainer = PynapliColors.SurfacePressed,
+        onPrimaryContainer = PynapliColors.Accent,
+        inversePrimary = PynapliColors.Accent,
+        secondary = PynapliColors.TextSecondary,
+        onSecondary = PynapliColors.TextInverse,
+        secondaryContainer = PynapliColors.ControlTrack,
+        onSecondaryContainer = PynapliColors.TextPrimary,
+        tertiary = PynapliColors.TextSecondary,
+        onTertiary = PynapliColors.TextInverse,
+        tertiaryContainer = PynapliColors.SurfacePressed,
+        onTertiaryContainer = PynapliColors.TextPrimary,
         background = PynapliColors.Black,
         onBackground = PynapliColors.TextPrimary,
         surface = PynapliColors.Surface,
         onSurface = PynapliColors.TextPrimary,
         surfaceVariant = PynapliColors.SurfaceRaised,
         onSurfaceVariant = PynapliColors.TextSecondary,
-        outline = PynapliColors.Border,
+        surfaceTint = Color.Transparent,
+        inverseSurface = PynapliColors.TextPrimary,
+        inverseOnSurface = PynapliColors.Black,
         error = PynapliColors.Danger,
         onError = PynapliColors.TextPrimary,
-    )
-
-private val PynapliLightColors: ColorScheme =
-    lightColorScheme(
-        primary = PynapliColorsLight.Primary,
-        onPrimary = PynapliColorsLight.OnPrimary,
-        background = PynapliColorsLight.Background,
-        onBackground = PynapliColorsLight.OnBackground,
-        surface = PynapliColorsLight.Surface,
-        onSurface = PynapliColorsLight.OnSurface,
-        surfaceVariant = PynapliColorsLight.SurfaceVariant,
-        onSurfaceVariant = PynapliColorsLight.OnSurfaceVariant,
-        outline = PynapliColorsLight.Outline,
-        error = PynapliColors.Danger,
-        onError = PynapliColorsLight.OnError,
+        errorContainer = PynapliColors.DangerContainer,
+        onErrorContainer = PynapliColors.TextPrimary,
+        outline = PynapliColors.Outline,
+        outlineVariant = PynapliColors.OutlineSubtle,
+        scrim = PynapliColors.OverlayScrim,
+        surfaceBright = PynapliColors.SurfacePressed,
+        surfaceContainer = PynapliColors.SurfaceRaised,
+        surfaceContainerHigh = PynapliColors.SurfaceRaised,
+        surfaceContainerHighest = PynapliColors.ControlTrack,
+        surfaceContainerLow = PynapliColors.Surface,
+        surfaceContainerLowest = PynapliColors.Black,
+        surfaceDim = PynapliColors.Black,
+        primaryFixed = PynapliColors.Accent,
+        primaryFixedDim = PynapliColors.Accent,
+        onPrimaryFixed = PynapliColors.TextInverse,
+        onPrimaryFixedVariant = PynapliColors.TextInverse,
+        secondaryFixed = PynapliColors.TextSecondary,
+        secondaryFixedDim = PynapliColors.TextTertiary,
+        onSecondaryFixed = PynapliColors.TextInverse,
+        onSecondaryFixedVariant = PynapliColors.TextInverse,
+        tertiaryFixed = PynapliColors.TextSecondary,
+        tertiaryFixedDim = PynapliColors.TextTertiary,
+        onTertiaryFixed = PynapliColors.TextInverse,
+        onTertiaryFixedVariant = PynapliColors.TextInverse,
     )
 
 // Complete, deliberate Pynapli type scale. Every Material role is defined here (not just body/label)
@@ -90,21 +123,24 @@ private val PynapliTypography =
             TextStyle(fontFamily = PynapliFont, fontWeight = FontWeight.Medium, fontSize = 11.sp, lineHeight = 13.sp),
     )
 
-@Composable
-fun PynapliTheme(
-    themeMode: String = "dark",
-    content: @Composable () -> Unit,
-) {
-    val darkTheme =
-        when (themeMode) {
-            "light" -> false
-            "system" -> isSystemInDarkTheme()
-            else -> true
-        }
+// Material shape roles from the PynapliShape tokens, so stock components (dialogs, menus, text
+// fields, chips) stop using Material's defaults (28dp dialogs, 4dp fields). extraLarge is the dialog
+// role, so it gets the all-corners DialogShape rather than the top-only SheetShape.
+private val PynapliShapes =
+    Shapes(
+        extraSmall = PynapliShape.SmallShape,
+        small = PynapliShape.PhotoShape,
+        medium = PynapliShape.CardShape,
+        large = PynapliShape.DialogShape,
+        extraLarge = PynapliShape.DialogShape,
+    )
 
+@Composable
+fun PynapliTheme(content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (darkTheme) PynapliDarkColors else PynapliLightColors,
+        colorScheme = PynapliDarkColors,
         typography = PynapliTypography,
+        shapes = PynapliShapes,
         content = content,
     )
 }

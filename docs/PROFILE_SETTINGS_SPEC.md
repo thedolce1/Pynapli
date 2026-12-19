@@ -600,7 +600,6 @@ Settings should include:
 
 App settings include:
 
-- Theme
 - Units: miles/km
 - Language
 - Accessibility
@@ -612,6 +611,10 @@ App settings include:
 - About
 
 Discreet app icon should be considered a free privacy feature.
+
+There is no Theme setting: Pynapli is dark-only (founder 2026-12-18, like Grindr; UI-1b removed the
+Dark/Light/System section). The local settings store still accepts a stored `themeMode` so older
+rows load, but the client resolves every value to dark and writes dark back on the next save.
 
 ## Account Section
 
@@ -706,7 +709,6 @@ Server-authoritative:
 
 Client-local:
 
-- Theme
 - App lock/PIN, with secure storage
 - Biometric unlock
 - Cache controls

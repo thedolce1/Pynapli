@@ -38,7 +38,7 @@ class SwipePineappleBadgeTest {
 
     private fun ComposeUiTest.setDeck(state: SwipeUiState) {
         setContent {
-            PynapliTheme(themeMode = "dark") {
+            PynapliTheme {
                 Box(modifier = Modifier.size(width = 400.dp, height = 800.dp)) {
                     SwipeScreenContent(
                         state = state,

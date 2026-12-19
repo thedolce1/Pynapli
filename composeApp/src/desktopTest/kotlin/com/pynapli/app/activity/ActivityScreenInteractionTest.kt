@@ -65,7 +65,7 @@ class ActivityScreenInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -129,7 +129,7 @@ class ActivityScreenInteractionTest {
             val collector = CoroutineScope(Dispatchers.Unconfined).launch { stateHolder.banners.collect { banners += it } }
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -179,7 +179,7 @@ class ActivityScreenInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -233,7 +233,7 @@ class ActivityScreenInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -289,7 +289,7 @@ class ActivityScreenInteractionTest {
             val openedInvites = mutableListOf<String>()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(
                             stateHolder = stateHolder,
@@ -336,7 +336,7 @@ class ActivityScreenInteractionTest {
             var tonightOpens = 0
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(
                             stateHolder = stateHolder,
@@ -382,7 +382,7 @@ class ActivityScreenInteractionTest {
             var tonightOpens = 0
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(
                             stateHolder = stateHolder,
@@ -432,7 +432,7 @@ class ActivityScreenInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -462,7 +462,7 @@ class ActivityScreenInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -495,7 +495,7 @@ class ActivityScreenInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -552,7 +552,7 @@ class ActivityScreenInteractionTest {
             setContent {
                 val scope = rememberCoroutineScope()
                 val profileState by profiles.state.collectAsState()
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(
                             stateHolder = stateHolder,
@@ -608,7 +608,7 @@ class ActivityScreenInteractionTest {
             val opened = mutableListOf<String>()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder, onOpenProfile = { opened += it.eventId })
                     }
@@ -657,7 +657,7 @@ class ActivityScreenInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(
                             stateHolder = stateHolder,
@@ -704,7 +704,7 @@ class ActivityScreenInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -740,7 +740,7 @@ class ActivityScreenInteractionTest {
             val openedProfiles = mutableListOf<String>()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(
                             stateHolder = stateHolder,
@@ -784,7 +784,7 @@ class ActivityRemoveUndoInteractionTest {
             val stateHolder = ActivityStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -815,7 +815,7 @@ class ActivityRemoveUndoInteractionTest {
             val removal = CoroutineScope(Dispatchers.Default)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ActivityScreen(stateHolder = stateHolder)
                     }
@@ -862,7 +862,7 @@ class ActivityRemoveUndoInteractionTest {
                     distanceLabel = null,
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         com.pynapli.app.profile.ProfileDetailSheet(
                             state =

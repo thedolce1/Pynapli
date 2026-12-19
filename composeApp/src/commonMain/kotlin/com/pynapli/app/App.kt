@@ -52,13 +52,12 @@ fun PynapliApp(
     graph: PynapliAppGraph,
     platform: PynapliPlatform,
 ) {
-    val appSettingsState by graph.appSettingsStateHolder.state.collectAsState()
-
     LaunchedEffect(graph.appSettingsStateHolder) {
         graph.appSettingsStateHolder.load()
     }
 
-    PynapliTheme(themeMode = appSettingsState.settings.themeMode) {
+    // Dark-only (founder 2026-12-18): a stored light/system theme from an older build is ignored.
+    PynapliTheme {
         val authState by graph.authStateHolder.state.collectAsState()
         val conversationState by graph.conversationStateHolder.state.collectAsState()
         val messagesState by graph.messagesStateHolder.state.collectAsState()

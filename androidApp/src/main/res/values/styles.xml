@@ -1,4 +1,10 @@
 <resources>
+    <!--
+        Dark-only (founder 2026-12-18): the parent is the dark Theme.Material, never a Light or
+        DayNight theme, so the window stays dark whatever the system setting. Force Dark only
+        applies to light themes, so it never touches this one; status and navigation bar icons are
+        light (windowLightStatusBar below, plus SystemBarStyle.dark in MainActivity).
+    -->
     <style name="PynapliTheme" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>

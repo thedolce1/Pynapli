@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="dark">
-    <meta name="theme-color" content="#0B0B0E">
+    <meta name="theme-color" content="#150E1B">
     <title>Pynapli</title>
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
@@ -14,7 +14,7 @@
             margin: 0;
             padding: 0;
             height: 100%;
-            background: #0B0B0E;
+            background: #150E1B;
             overflow: hidden;
         }
         #pynapli-app {
@@ -42,8 +42,8 @@
             width: 56px;
             height: 56px;
             border-radius: 13px;
-            background: #FFC928;
-            color: #1a1400;
+            background: #F5B544;
+            color: #0A0A0C;
             font: 600 36px/56px system-ui, sans-serif;
             text-align: center;
             animation: pynapli-pulse 1.6s ease-in-out infinite;
@@ -51,7 +51,7 @@
         /* A stopped pulse is the first signal that this is no longer "loading". */
         #pynapli-boot.is-failed .mark { animation: none; }
         #pynapli-boot .word {
-            color: #6B6660;
+            color: #8A847C;
             font: 500 13px/1 system-ui, sans-serif;
             letter-spacing: 0.1em;
             text-transform: uppercase;
@@ -66,7 +66,7 @@
         #pynapli-boot .detail {
             max-width: 40ch;
             margin: 0;
-            color: #6B6660;
+            color: #8A847C;
             font: 400 12px/1.5 system-ui, sans-serif;
         }
         #pynapli-boot .detail:empty { display: none; }
@@ -77,8 +77,8 @@
             min-height: 44px;              /* same 44dp+ target the app's a11y pass uses */
             border: 0;
             border-radius: 100px;
-            background: #FFC928;
-            color: #1a1400;
+            background: #F5B544;
+            color: #0A0A0C;
             font: 600 14px/1 system-ui, sans-serif;
             cursor: pointer;
         }

@@ -1,4 +1,5 @@
 {
+  "nonBlackRecalibrated": "2026-12-18 (UI-1a): the non-black cut moved 15 -> 32 luma so the plum night background no longer counts as content; each min that sat within 15% of the new measurement became 70% of the lowest measured value.",
   "version": 1,
   "description": "Connected Android Playing Tonight QA golden assertions. Structural signatures (text + loose luminance/colour ratios) rather than exact pixel images, since emulator time, density, and platform chrome vary. Assumes seed-dev-data.ps1 created live solo sessions (Maya social/hosting, Kai social, Theo event, Nico solo).",
   "stages": {
@@ -24,7 +25,7 @@
         "minHeight": 1280,
         "minDarkRatio": 0.45,
         "maxBrightRatio": 0.14,
-        "minNonBlackRatio": 0.20,
+        "minNonBlackRatio": 0.046,
         "minAccentYellowRatio": 0.0001,
         "minColorBucketCount": 5
       }
@@ -46,7 +47,7 @@
         "minHeight": 1280,
         "minDarkRatio": 0.45,
         "maxBrightRatio": 0.14,
-        "minNonBlackRatio": 0.20,
+        "minNonBlackRatio": 0.041,
         "minAccentYellowRatio": 0.0001,
         "minColorBucketCount": 5
       }

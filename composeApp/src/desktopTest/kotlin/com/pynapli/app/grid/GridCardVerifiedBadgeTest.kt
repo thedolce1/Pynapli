@@ -25,7 +25,7 @@ class GridCardVerifiedBadgeTest {
                     online = false,
                     distanceLabel = null,
                     linkedPartner = GridLinkedPartnerUi(userId = "alex", displayName = "Alex"),
-                    linkedPartnerTone = LinkedPartnerTone.Gold,
+                    linkedPartnerTone = LinkedPartnerTone.Lilac,
                     verified = true,
                     coupleVerified = true,
                 )

@@ -38,7 +38,7 @@ class MessagesScreenInteractionTest {
             val stateHolder = MessagesStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(
                             viewerUserId = "viewer",
@@ -64,7 +64,7 @@ class MessagesScreenInteractionTest {
             val stateHolder = MessagesStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(
                             viewerUserId = "target",
@@ -129,7 +129,7 @@ class MessagesScreenInteractionTest {
             val opened = mutableListOf<String>()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(
                             viewerUserId = "viewer",
@@ -173,7 +173,7 @@ class MessagesScreenInteractionTest {
             val stateHolder = MessagesStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(
                             viewerUserId = "viewer",
@@ -223,7 +223,7 @@ class MessagesScreenInteractionTest {
             val opened = mutableListOf<String>()
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(
                             viewerUserId = "viewer",
@@ -255,7 +255,7 @@ class MessagesScreenInteractionTest {
             val stateHolder = MessagesStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(viewerUserId = "target", onThreadSelected = {}, stateHolder = stateHolder)
                     }
@@ -285,7 +285,7 @@ class MessagesScreenInteractionTest {
             val stateHolder = MessagesStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(viewerUserId = "target", onThreadSelected = {}, stateHolder = stateHolder)
                     }
@@ -308,7 +308,7 @@ class MessagesScreenInteractionTest {
             var browsed = 0
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(
                             viewerUserId = "viewer",
@@ -335,7 +335,7 @@ class MessagesScreenInteractionTest {
             val stateHolder = MessagesStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(
                             viewerUserId = "viewer",
@@ -365,7 +365,7 @@ class MessagesScreenInteractionTest {
             val stateHolder = MessagesStateHolder(repository)
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         MessagesScreen(viewerUserId = "viewer", onThreadSelected = {}, stateHolder = stateHolder)
                     }

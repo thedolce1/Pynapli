@@ -28,6 +28,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliTheme
 import com.pynapli.app.profile.BlockDialogTestTags
+import com.pynapli.app.testsupport.PaletteClassifier
 import com.pynapli.shared.network.dto.ConversationDetailDto
 import com.pynapli.shared.network.dto.ConversationDto
 import com.pynapli.shared.network.dto.ConversationParticipantDto
@@ -90,7 +91,7 @@ class ConversationScreenInteractionTest {
                 )
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -133,7 +134,7 @@ class ConversationScreenInteractionTest {
     fun noActiveRecentlyCopy() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = safetyState(kind = "direct"),
@@ -185,7 +186,7 @@ class ConversationScreenInteractionTest {
                         ),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -235,7 +236,7 @@ class ConversationScreenInteractionTest {
                     mediaAssetId = "asset-1",
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = singleMessageState(photo),
@@ -274,7 +275,7 @@ class ConversationScreenInteractionTest {
                         ),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -312,7 +313,7 @@ class ConversationScreenInteractionTest {
                     pendingMessages = listOf(PendingMessageUi(idempotencyKey = "key-1", body = "first")),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -348,7 +349,7 @@ class ConversationScreenInteractionTest {
                 }
             var state by mutableStateOf(singleMessageState(null).withMessages(history))
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(state = state, onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
                     }
@@ -402,7 +403,7 @@ class ConversationScreenInteractionTest {
             var blocks = 0
             val reports = mutableListOf<String>()
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = safetyState(kind = "direct"),
@@ -439,7 +440,7 @@ class ConversationScreenInteractionTest {
     fun groupOverflowHasNoBlockOrReport() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = safetyState(kind = "group"),
@@ -471,7 +472,7 @@ class ConversationScreenInteractionTest {
                     groupMessage("g4", "alex", "Count us in"),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = groupState(messages = messages),
@@ -496,7 +497,7 @@ class ConversationScreenInteractionTest {
         runComposeUiTest {
             var leaves = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = groupState(),
@@ -531,7 +532,7 @@ class ConversationScreenInteractionTest {
         runComposeUiTest {
             var leaves = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = groupState().copy(isLeaving = true),
@@ -559,7 +560,7 @@ class ConversationScreenInteractionTest {
     fun noLeavingStatusWhileIdle() =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(state = groupState(), onBack = {}, onDraftChanged = {}, onSend = {}, onLoadOlder = {})
                     }
@@ -581,7 +582,7 @@ class ConversationScreenInteractionTest {
     private fun assertNoLeaveItem(state: ConversationUiState) =
         runComposeUiTest {
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -605,7 +606,7 @@ class ConversationScreenInteractionTest {
         runComposeUiTest {
             val opened = mutableListOf<String>()
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = groupState(),
@@ -645,7 +646,7 @@ class ConversationScreenInteractionTest {
         runComposeUiTest {
             var state by mutableStateOf(groupState())
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -738,7 +739,9 @@ private fun ImageBitmap.assertConversationVisualSignature() {
     val signature = conversationVisualSignature()
 
     assertTrue(signature.darkRatio > 0.48f, "Conversation should keep a dark premium base: $signature")
-    assertTrue(signature.surfaceRatio > 0.03f, "Conversation should render subdued raised surfaces: $signature")
+    // Floor 0.03 -> 0.02 on 2026-12-18 (UI-1a): the composer's field outline moved off the ladder Border onto the
+    // visible Outline token, so it no longer counts as a raised fill. Measured 0.0255 on Windows.
+    assertTrue(signature.surfaceRatio > 0.02f, "Conversation should render subdued raised surfaces: $signature")
     assertTrue(signature.goldPixels > 35, "Conversation should keep the gold outgoing-message accent: $signature")
     assertTrue(signature.greenPixels > 2, "Conversation should render online presence: $signature")
     assertTrue(signature.brightRatio > 0.006f, "Conversation should contain readable text/icons: $signature")
@@ -762,15 +765,16 @@ private fun ImageBitmap.conversationVisualSignature(sampleStep: Int = 4): Conver
 
             sampled += 1
             if (luminance < 0.13f) dark += 1
-            // Subdued raised surface band. Floor lowered 0.09 -> 0.08 on 2026-05-31 when the
-            // palette was refined to the design handoff: incoming bubbles use surfaceVariant,
-            // which moved from #1A1A1A (lum ~0.102) to #16161C (lum ~0.088) and dipped just under
-            // the old 0.09 floor. 0.08 keeps the new raised surfaces counted (base bg #0B0B0E
-            // ~0.044 and surface #121216 ~0.072 stay below it, so this still isolates raised fills).
-            if (luminance in 0.08f..0.24f && color.channelSpread() < 0.10f) surface += 1
-            if (color.red > 0.82f && color.green > 0.62f && color.blue < 0.24f) gold += 1
+            // Subdued raised surfaces (incoming bubbles use surfaceVariant = SurfaceRaised) and the
+            // gold outgoing accent are classified by distance from the live tokens
+            // (testsupport/PaletteClassifier, UI-1 plum night): the app bg and plain Surface stay
+            // excluded, so this still isolates raised fills, and a palette tune needs no edit here.
+            if (PaletteClassifier.isRaisedSurface(color)) surface += 1
+            if (PaletteClassifier.isAccent(color)) gold += 1
             if (color.green > 0.62f && color.red < 0.24f && color.blue in 0.22f..0.62f) green += 1
-            if (luminance > 0.74f) bright += 1
+            // Bright = light text/icons or the gold accent (the old #FFC928, lum ~0.79, cleared the 0.74 cut on its own;
+            // honey gold #F5B544, lum ~0.73, does not, so it is counted by token distance since UI-1a).
+            if (luminance > 0.74f || PaletteClassifier.isAccent(color)) bright += 1
 
             x += sampleStep
         }
@@ -787,8 +791,6 @@ private fun ImageBitmap.conversationVisualSignature(sampleStep: Int = 4): Conver
 }
 
 private fun Color.luminanceApprox(): Float = (0.2126f * red) + (0.7152f * green) + (0.0722f * blue)
-
-private fun Color.channelSpread(): Float = maxOf(red, green, blue) - minOf(red, green, blue)
 
 private data class ConversationVisualSignature(
     val darkRatio: Float,

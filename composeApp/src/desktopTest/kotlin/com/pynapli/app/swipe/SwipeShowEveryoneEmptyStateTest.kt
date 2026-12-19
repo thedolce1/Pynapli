@@ -23,7 +23,7 @@ class SwipeShowEveryoneEmptyStateTest {
         onShowEveryone: () -> Unit = {},
     ) {
         setContent {
-            PynapliTheme(themeMode = "dark") {
+            PynapliTheme {
                 Box(modifier = Modifier.size(width = 400.dp, height = 800.dp)) {
                     SwipeScreenContent(
                         state = state,

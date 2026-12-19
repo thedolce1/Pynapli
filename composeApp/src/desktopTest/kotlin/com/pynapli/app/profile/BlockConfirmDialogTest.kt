@@ -18,7 +18,7 @@ class BlockConfirmDialogTest {
         runComposeUiTest {
             val choices = mutableListOf<BlockChoice>()
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     BlockConfirmDialog(displayName = "Alex", isBlocking = false, onConfirm = { choices += it }, onDismiss = {})
                 }
             }
@@ -36,7 +36,7 @@ class BlockConfirmDialogTest {
         runComposeUiTest {
             val choices = mutableListOf<BlockChoice>()
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     BlockConfirmDialog(
                         displayName = "Alex",
                         isBlocking = false,

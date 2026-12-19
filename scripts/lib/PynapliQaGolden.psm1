@@ -46,7 +46,10 @@ function Get-ImageSignature {
                 $luma = (0.2126 * $color.R) + (0.7152 * $color.G) + (0.0722 * $color.B)
                 if ($luma -lt 45) { $dark += 1 }
                 if ($luma -gt 210) { $bright += 1 }
-                if ($luma -gt 15) { $nonBlack += 1 }
+                # 'Non-black' means content, not the app background. Raised 15 -> 32 on 2026-12-18 (UI-1a): the plum
+                # night ladder (bg #150E1B luma ~16, Surface ~21, Raised ~26, Pressed ~29) sat above the old cut, so an
+                # all-background frame scored ~1.0 and every minNonBlackRatio floor passed on its own.
+                if ($luma -gt 32) { $nonBlack += 1 }
                 if ($color.R -gt 200 -and $color.G -gt 150 -and $color.B -lt 90) { $accentYellow += 1 }
 
                 $bucket = "$([int]($color.R / 32)):$([int]($color.G / 32)):$([int]($color.B / 32))"
