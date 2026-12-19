@@ -1,13 +1,8 @@
 package com.pynapli.app.profilehub
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -18,12 +13,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.unit.dp
 import com.pynapli.app.appsettings.AppSettingsStateHolder
 import com.pynapli.app.contactblocks.ContactBlocksStateHolder
 import com.pynapli.app.contactblocks.HideFromPeopleYouKnowSheet
+import com.pynapli.app.design.PynapliButton
+import com.pynapli.app.design.PynapliButtonStyle
 import com.pynapli.app.design.PynapliConfirmDialog
-import com.pynapli.app.design.handCursor
+import com.pynapli.app.design.PynapliDialog
 import com.pynapli.app.media.MediaAlbumsUiState
 import com.pynapli.app.messages.MessagesUiState
 import com.pynapli.app.profilelink.ProfileLinksUiState
@@ -517,43 +513,39 @@ private fun DeleteAccountDialog(
     onDismiss: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Delete account?") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "Your profile will be removed from Grid, Swipe, events, viewed lists, and active sessions. Safety and legal retention records may be preserved.",
-                )
-                OutlinedTextField(
-                    value = confirmation,
-                    onValueChange = onConfirmationChanged,
-                    label = { Text("Type DELETE") },
-                    singleLine = true,
-                    enabled = !isDeleting,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
-            Button(
+    val canDelete = confirmation.trim() == "DELETE"
+    PynapliDialog(
+        onDismiss = onDismiss,
+        title = "Delete account?",
+        body = "Your profile will be removed from Grid, Swipe, events, viewed lists, and active sessions. Safety and legal retention records may be preserved.",
+        dismissible = !isDeleting,
+        actions = {
+            PynapliButton(
+                text = "Delete",
                 onClick = onDelete,
-                enabled = !isDeleting && confirmation.trim() == "DELETE",
-                modifier = Modifier.handCursor(enabled = !isDeleting && confirmation.trim() == "DELETE"),
-            ) {
-                Text(if (isDeleting) "Deleting" else "Delete")
-            }
-        },
-        dismissButton = {
-            TextButton(
+                style = PynapliButtonStyle.Destructive,
+                enabled = canDelete,
+                isLoading = isDeleting,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            PynapliButton(
+                text = "Cancel",
                 onClick = onDismiss,
+                style = PynapliButtonStyle.Dismissive,
                 enabled = !isDeleting,
-                modifier = Modifier.handCursor(enabled = !isDeleting),
-            ) {
-                Text("Cancel")
-            }
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
-    )
+    ) {
+        OutlinedTextField(
+            value = confirmation,
+            onValueChange = onConfirmationChanged,
+            label = { Text("Type DELETE") },
+            singleLine = true,
+            enabled = !isDeleting,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 @Composable
@@ -569,44 +561,47 @@ private fun AgeVerificationDialog(
     val alreadyVerified = profile?.ageVerified == true || status == "verified"
     val pending = status == "pending"
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Age verification") },
-        text = {
-            Text(
-                text =
-                    when {
-                        alreadyVerified -> "Your age verification is complete."
-                        pending -> "Your age verification is pending review."
-                        !hasBirthdate -> "Add your birthdate in Edit profile before starting age verification."
-                        else -> "Age verification unlocks age-gated lifestyle filters. By continuing, you confirm you are 18 or older. Only the result and review status are stored."
-                    },
-            )
-        },
-        confirmButton = {
+    PynapliDialog(
+        onDismiss = onDismiss,
+        title = "Age verification",
+        body =
+            when {
+                alreadyVerified -> "Your age verification is complete."
+                pending -> "Your age verification is pending review."
+                !hasBirthdate -> "Add your birthdate in Edit profile before starting age verification."
+                else -> "Age verification unlocks age-gated lifestyle filters. By continuing, you confirm you are 18 or older. Only the result and review status are stored."
+            },
+        actions = {
             when {
                 alreadyVerified || pending -> {
-                    TextButton(onClick = onDismiss, modifier = Modifier.handCursor()) { Text("Close") }
+                    PynapliButton(
+                        text = "Close",
+                        onClick = onDismiss,
+                        style = PynapliButtonStyle.Secondary,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
 
                 !hasBirthdate -> {
-                    Button(onClick = onEditProfile, modifier = Modifier.handCursor()) { Text("Edit profile") }
+                    PynapliButton(text = "Edit profile", onClick = onEditProfile, modifier = Modifier.fillMaxWidth())
                 }
 
                 else -> {
-                    Button(
+                    PynapliButton(
+                        text = "Confirm & start",
                         onClick = onStart,
-                        enabled = !state.isAgeVerificationMutating,
-                        modifier = Modifier.handCursor(enabled = !state.isAgeVerificationMutating),
-                    ) {
-                        Text(if (state.isAgeVerificationMutating) "Starting" else "Confirm & start")
-                    }
+                        isLoading = state.isAgeVerificationMutating,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
-        },
-        dismissButton = {
             if (!alreadyVerified && !pending) {
-                TextButton(onClick = onDismiss, modifier = Modifier.handCursor()) { Text("Cancel") }
+                PynapliButton(
+                    text = "Cancel",
+                    onClick = onDismiss,
+                    style = PynapliButtonStyle.Dismissive,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         },
     )

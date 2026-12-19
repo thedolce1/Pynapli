@@ -3,46 +3,42 @@ package com.pynapli.app.grid
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.pynapli.app.design.handCursor
+import com.pynapli.app.design.PynapliButton
+import com.pynapli.app.design.PynapliButtonStyle
+import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliDialog
 
 @Composable
 internal fun LifestyleGlossaryDialog(onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        confirmButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.handCursor()) { Text(text = "Close") }
+    // The dialog body scrolls (PynapliDialog), so the list itself must not.
+    PynapliDialog(
+        onDismiss = onDismiss,
+        title = "Lifestyle terms",
+        actions = {
+            PynapliButton(
+                text = "Close",
+                onClick = onDismiss,
+                style = PynapliButtonStyle.Secondary,
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
-        title = { Text(text = "Lifestyle terms") },
-        text = {
-            Column(
-                modifier =
-                    Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                LIFESTYLE_GLOSSARY.forEach { (label, definition) ->
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(text = label, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            text = definition,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+    ) {
+        LIFESTYLE_GLOSSARY.forEach { (label, definition) ->
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(text = label, color = PynapliColors.TextPrimary, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = definition,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PynapliColors.TextSecondary,
+                )
             }
-        },
-    )
+        }
+    }
 }
 
 // Definitions sourced from LANGUAGE_AND_TAXONOMY_SPEC L274 onwards.

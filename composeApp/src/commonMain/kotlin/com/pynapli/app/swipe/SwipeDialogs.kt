@@ -4,13 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -24,10 +22,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.pynapli.app.design.PynapliBottomSheet
+import com.pynapli.app.design.PynapliButton
+import com.pynapli.app.design.PynapliButtonStyle
+import com.pynapli.app.design.PynapliDialog
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.PynapliSheetActionRow
 import com.pynapli.app.design.PynapliSheetColumn
@@ -47,86 +47,77 @@ internal fun LinkedPartnerPreviewDialog(
     onViewProfile: () -> Unit,
 ) {
     val resolvedPartnerName = partnerDisplayName?.takeIf { it.isNotBlank() } ?: "their partner"
-    AlertDialog(
+    PynapliDialog(
         modifier = Modifier.testTag(SwipeTestTags.LINKED_PARTNER_PREVIEW_DIALOG),
-        onDismissRequest = onDismiss,
-        title = {
-            Text(
-                text = "Linked with $resolvedPartnerName",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        onDismiss = onDismiss,
+        title = "Linked with $resolvedPartnerName",
+        actions = {
+            PynapliButton(
+                text = "View profile",
+                onClick = onViewProfile,
+                modifier = Modifier.fillMaxWidth().testTag(SwipeTestTags.LINKED_PARTNER_PREVIEW_VIEW_PROFILE),
+            )
+            PynapliButton(
+                text = "Close",
+                onClick = onDismiss,
+                style = PynapliButtonStyle.Dismissive,
+                modifier = Modifier.fillMaxWidth(),
             )
         },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Box(
-                        modifier =
-                            Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (partnerThumbnailUrl != null) {
-                            AsyncImage(
-                                model = partnerThumbnailUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Person,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(32.dp),
-                            )
-                        }
-                    }
-                    Text(
-                        text =
-                            "$resolvedPartnerName is the linked partner of $cardDisplayName. " +
-                                "Swipe stays on $cardDisplayName.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier =
+                    Modifier
+                        .size(64.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (partnerThumbnailUrl != null) {
+                    AsyncImage(
+                        model = partnerThumbnailUrl,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.Person,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
                     )
                 }
-                if (partnerOnline) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.testTag(SwipeTestTags.LINKED_PARTNER_PREVIEW_ONLINE),
-                    ) {
-                        SwipeOnlineDot()
-                        Text(
-                            text = "Active now",
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                }
             }
-        },
-        confirmButton = {
-            Button(
-                onClick = onViewProfile,
-                modifier = Modifier.testTag(SwipeTestTags.LINKED_PARTNER_PREVIEW_VIEW_PROFILE).handCursor(),
+            Text(
+                text =
+                    "$resolvedPartnerName is the linked partner of $cardDisplayName. " +
+                        "Swipe stays on $cardDisplayName.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+        }
+        if (partnerOnline) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.testTag(SwipeTestTags.LINKED_PARTNER_PREVIEW_ONLINE),
             ) {
-                Text("View profile")
+                SwipeOnlineDot()
+                Text(
+                    text = "Active now",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelMedium,
+                )
             }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.handCursor()) {
-                Text("Close")
-            }
-        },
-    )
+        }
+    }
 }
 
 /**
