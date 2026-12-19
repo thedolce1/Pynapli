@@ -36,6 +36,12 @@
 # inputs; the chat composer (UI-18) and the Tonight / Safety / Venue forms (UI-22) migrate in their own
 # slices, so until then this lists them. Same contract: it prints, and never changes the exit code.
 #
+# Warn-only (slice UI-6, flips with the others in UI-32): material3 Switch / Checkbox / TriStateCheckbox /
+# RadioButton / Slider / RangeSlider / FilterChip / ElevatedFilterChip / InputChip outside design/.
+# PynapliSwitch / PynapliCheckbox / PynapliCheckboxRow / PynapliSlider / PynapliRangeSlider
+# (design/PynapliControls.kt) and PynapliPill with a selectionRole are the app's controls; UI-6 migrated
+# every call site, so this list should stay empty. Same contract: it prints, and never changes the exit code.
+#
 # Escape hatch: put `token-guard:allow` in a comment on the offending line, for the rare value that
 # is genuinely not a palette/shape decision (e.g. a pure-black text drop shadow, which is an
 # occlusion effect). Greppable, so the exceptions stay reviewable.
@@ -91,6 +97,8 @@ $materialPopup = "(?<![\w.])(AlertDialog|BasicAlertDialog|DropdownMenu|DropdownM
 $materialPopupImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|AlertDialog|BasicAlertDialog|DropdownMenu|DropdownMenuItem)\s*$"
 $materialTextField = "(?<![\w.])(OutlinedTextField|TextField)\("
 $materialTextFieldImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|OutlinedTextField|TextField)\s*$"
+$materialSelectionControl = "(?<![\w.])(Switch|Checkbox|TriStateCheckbox|RadioButton|Slider|RangeSlider|FilterChip|ElevatedFilterChip|InputChip)\("
+$materialSelectionControlImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|Switch|Checkbox|TriStateCheckbox|RadioButton|Slider|RangeSlider|FilterChip|ElevatedFilterChip|InputChip)\s*$"
 
 # Index of the ")" closing the "(" at $open. Paren counting only; argument lists here carry no
 # unbalanced parens inside strings.
@@ -109,6 +117,7 @@ $buttonWarnings = @()
 $buttonScanErrors = @()
 $popupWarnings = @()
 $textFieldWarnings = @()
+$controlWarnings = @()
 $emptyRoots = @()
 
 foreach ($root in $roots) {
@@ -255,6 +264,31 @@ foreach ($root in $roots) {
             } catch {
                 $buttonScanErrors += "$($relative.TrimStart("\", "/")) (text field scan): $($_.Exception.Message)"
             }
+
+            # Warn-only (UI-6): material3 switches, checkboxes, sliders and chips that should be Pynapli controls.
+            try {
+                if ($text -match $materialSelectionControlImport) {
+                    $kinds = @()
+                    foreach ($match in [regex]::Matches($text, $materialSelectionControl)) {
+                        $lineIndex = ($text.Substring(0, $match.Index) -split "`n").Count - 1
+                        $current = $lines[$lineIndex]
+                        $above = if ($lineIndex -ge 1) { $lines[$lineIndex - 1] } else { "" }
+                        if ($current.TrimStart().StartsWith("//") -or $current.TrimStart().StartsWith("*") -or $current -match "\bfun\s+\w+\(") { continue }
+                        if ($current -match "token-guard:allow" -or $above -match "token-guard:allow") { continue }
+                        $kinds += $match.Groups[1].Value
+                    }
+                    if (@($kinds).Count -gt 0) {
+                        $breakdown = @($kinds | Group-Object | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ", "
+                        $controlWarnings += [pscustomobject]@{
+                            File      = $relative.TrimStart("\", "/")
+                            Count     = @($kinds).Count
+                            Breakdown = $breakdown
+                        }
+                    }
+                }
+            } catch {
+                $buttonScanErrors += "$($relative.TrimStart("\", "/")) (control scan): $($_.Exception.Message)"
+            }
         }
     if ($scanned -eq $scannedBefore) { $emptyRoots += $root }
 }
@@ -263,7 +297,7 @@ if ($emptyRoots) {
     throw "Compose token check scanned 0 files under $($emptyRoots -join ', ') - refusing to report a pass."
 }
 
-# Warn-only reports (buttons UI-3, dialogs/menus UI-4, text fields UI-5; become failures in UI-32). Printed before the failure check so it shows on
+# Warn-only reports (buttons UI-3, dialogs/menus UI-4, text fields UI-5, controls UI-6; become failures in UI-32). Printed before the failure check so it shows on
 # both a pass and a fail, and never touches the exit code.
 try {
     if (@($buttonWarnings).Count -gt 0) {
@@ -289,6 +323,15 @@ try {
         Write-Host ""
         Write-Host ("Compose text field WARNING (warn-only until UI-32): {0} material3 OutlinedTextField/TextField call(s) outside design/ in {1} file(s); use PynapliTextField / PynapliPasswordTextField (design/PynapliTextField.kt):" -f $textFieldTotal, @($textFieldWarnings).Count) -ForegroundColor Yellow
         foreach ($w in (@($textFieldWarnings) | Sort-Object File)) {
+            Write-Host ("  {0}: {1} ({2})" -f $w.File, $w.Count, $w.Breakdown) -ForegroundColor DarkYellow
+        }
+        Write-Host ""
+    }
+    if (@($controlWarnings).Count -gt 0) {
+        $controlTotal = (@($controlWarnings) | Measure-Object -Property Count -Sum).Sum
+        Write-Host ""
+        Write-Host ("Compose control WARNING (warn-only until UI-32): {0} material3 Switch/Checkbox/RadioButton/Slider/FilterChip call(s) outside design/ in {1} file(s); use PynapliSwitch / PynapliCheckbox / PynapliSlider / PynapliPill (design/PynapliControls.kt, design/PynapliPrimitives.kt):" -f $controlTotal, @($controlWarnings).Count) -ForegroundColor Yellow
+        foreach ($w in (@($controlWarnings) | Sort-Object File)) {
             Write-Host ("  {0}: {1} ({2})" -f $w.File, $w.Count, $w.Breakdown) -ForegroundColor DarkYellow
         }
         Write-Host ""
