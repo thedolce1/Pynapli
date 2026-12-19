@@ -27,7 +27,7 @@ class ProfileDetailPineappleLikeTest {
         pineappleNote: String?,
     ) {
         setContent {
-            PynapliTheme(themeMode = "dark") {
+            PynapliTheme {
                 Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                     ProfileDetailSheet(
                         state = ProfileDetailUiState(selectedCard = card),

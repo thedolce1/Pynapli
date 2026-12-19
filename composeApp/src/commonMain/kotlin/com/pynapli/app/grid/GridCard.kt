@@ -473,12 +473,14 @@ private fun PartnerMiniCircle(
     }
 }
 
+// No tone assigned (null) falls back to the neutral on-photo ring, never a palette hue that could
+// read as the accent or a tier.
 private fun LinkedPartnerTone?.badgeColor(): Color =
     when (this) {
         LinkedPartnerTone.Violet -> PynapliColors.PartnerViolet
-        LinkedPartnerTone.Gold -> PynapliColors.PartnerGold
+        LinkedPartnerTone.Lilac -> PynapliColors.PartnerLilac
         LinkedPartnerTone.Pink -> PynapliColors.PartnerPink
         LinkedPartnerTone.Teal -> PynapliColors.PartnerTeal
         LinkedPartnerTone.Sun -> PynapliColors.Accent
-        null -> PynapliColors.PartnerGold
+        null -> PynapliColors.OnPhotoStroke
     }

@@ -16,7 +16,7 @@ class GridTravelRowTest {
         runComposeUiTest {
             var turnedOff = false
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     GridTravelRow(city = "Las Vegas", onTurnOff = { turnedOff = true })
                 }
             }

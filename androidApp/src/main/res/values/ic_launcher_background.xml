@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0B0B0E</color>
+    <!-- Plum night (PynapliColors.Black); scripts/check-web-tokens.ps1 fails on drift. -->
+    <color name="ic_launcher_background">#150E1B</color>
     <color name="ic_launcher_discreet_background">#1C1C1F</color>
 </resources>

@@ -1,4 +1,5 @@
 {
+  "nonBlackRecalibrated": "2026-12-18 (UI-1a): non-black cut 15 -> 32 luma; linkedPartnerPreview measured 0.058 on the plum palette (dialog scrim over the card), floor set to 0.04.",
   "version": 1,
   "description": "Connected Android Swipe QA golden assertions. These use structural text and screenshot signatures instead of exact pixels because emulator time, density, and seeded thumbnails can vary.",
   "stages": {
@@ -127,7 +128,7 @@
         "minHeight": 1280,
         "minDarkRatio": 0.35,
         "maxBrightRatio": 0.28,
-        "minNonBlackRatio": 0.20,
+        "minNonBlackRatio": 0.04,
         "minAccentYellowRatio": 0.0005,
         "minColorBucketCount": 8
       }

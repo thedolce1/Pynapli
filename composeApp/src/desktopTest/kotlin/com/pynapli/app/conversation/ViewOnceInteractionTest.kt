@@ -40,7 +40,7 @@ class ViewOnceInteractionTest {
                     viewOnce(messageId = "out-opened", senderUserId = "viewer", opened = true),
                 )
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         ConversationScreen(
                             state = state,
@@ -75,7 +75,7 @@ class ViewOnceInteractionTest {
             var pending by mutableStateOf(false)
             val security = FixedCaptureSecurity(blocksCapture = true)
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     ProvideScreenSecurity(security) {
                         Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                             ConversationScreen(
@@ -109,7 +109,7 @@ class ViewOnceInteractionTest {
             var showing by mutableStateOf(true)
             val security = CountingScreenSecurity { }
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     ProvideScreenSecurity(security) {
                         if (showing) {
                             ViewOnceViewer(

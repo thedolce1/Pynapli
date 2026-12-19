@@ -18,7 +18,10 @@ class AppSettingsStateHolder(
         _state.update { it.copy(isLoading = true, errorMessage = null) }
 
         runCatchingCancellable { repository.load() }
-            .onSuccess { settings ->
+            .onSuccess { loaded ->
+                // Normalized so a value the client no longer offers (a stored light theme) can't
+                // leave settings and draft disagreeing.
+                val settings = loaded.normalized()
                 _state.update {
                     it.copy(
                         settings = settings,
@@ -45,8 +48,6 @@ class AppSettingsStateHolder(
             )
         }
     }
-
-    fun updateThemeMode(value: String) = updateDraft { it.copy(themeMode = value.normalizedThemeMode()) }
 
     fun updateDistanceUnit(value: String) = updateDraft { it.copy(distanceUnit = value.normalizedDistanceUnit()) }
 

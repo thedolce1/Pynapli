@@ -4,7 +4,7 @@
 # practice that has always been Pynapli_Phone (android-36). minSdk is 23, and platform behaviour
 # genuinely splits at API 35 — edge-to-edge is automatic at 35+ and must be asked for below it.
 # On 2026-07-27 that gap hid a real defect: on API <=34 the app drew the system's opaque #000000
-# behind the status/navigation bars instead of its own #0B0B0E, and not one of the 14 QA scripts
+# behind the status/navigation bars instead of its own dark bg (then #0B0B0E), and not one of the 14 QA scripts
 # could see it, because all 14 ran on the single API level where it cannot appear.
 #
 # A suite that only ever exercises one API level cannot catch a whole class of regression. This

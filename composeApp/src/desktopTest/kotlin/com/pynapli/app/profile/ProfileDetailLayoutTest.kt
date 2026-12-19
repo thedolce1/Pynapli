@@ -45,7 +45,7 @@ class ProfileDetailLayoutTest {
     @OptIn(ExperimentalTestApi::class)
     private fun androidx.compose.ui.test.ComposeUiTest.show(profile: PublicProfileDto) =
         setContent {
-            PynapliTheme(themeMode = "dark") {
+            PynapliTheme {
                 Box(modifier = Modifier.size(width = 390.dp, height = 2400.dp)) {
                     ProfileDetailSheet(
                         state = ProfileDetailUiState(selectedCard = card, profile = profile),
@@ -139,7 +139,7 @@ class ProfileDetailLayoutTest {
             val rows = listOf(LifestyleFactRow("Lifestyle", values, inCommon = setOf("Tag 13", "Tag 14")))
             val tags = intoTags(rows)
             assertEquals(listOf("Tag 13", "Tag 14", "Tag 1"), tags.take(3).map { it.label })
-            setContent { PynapliTheme(themeMode = "dark") { Box(Modifier.size(390.dp, 1200.dp)) { IntoSection(tags) } } }
+            setContent { PynapliTheme { Box(Modifier.size(390.dp, 1200.dp)) { IntoSection(tags) } } }
             assertEquals(10, shownTagCount())
             onNodeWithText("Tag 13").assertExists()
             onNodeWithText("Tag 11").assertDoesNotExist()

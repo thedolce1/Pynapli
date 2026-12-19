@@ -168,8 +168,8 @@ class MainActivity : ComponentActivity() {
         //
         // Forced dark rather than the default auto(): SystemBarStyle.auto picks system-bar icon
         // colours from the SYSTEM theme, but Pynapli is dark-first and unconditionally paints
-        // #0B0B0E behind them. On a device in light mode auto() would choose dark icons over a
-        // near-black background. This matches the intent already stated by windowLightStatusBar
+        // the plum-night bg (#150E1B) behind them. On a device in light mode auto() would choose
+        // dark icons over a near-black background. This matches the intent already stated by windowLightStatusBar
         // = false in styles.xml.
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),

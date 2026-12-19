@@ -1,4 +1,5 @@
 {
+  "nonBlackRecalibrated": "2026-12-18 (UI-1a): the non-black cut moved 15 -> 32 luma so the plum night background no longer counts as content; each min that sat within 15% of the new measurement became 70% of the lowest measured value.",
   "description": "Connected Android Messages QA golden assertions. These use structural text plus coarse screenshot checks because emulator density, clock, keyboard, and seeded media can vary.",
   "stages": {
     "messagesInitial": {
@@ -18,7 +19,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.04,
+        "minNonBlackRatio": 0.014,
         "maxBrightRatio": 0.35,
         "minColorBucketCount": 10
       }
@@ -39,7 +40,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.04,
+        "minNonBlackRatio": 0.02,
         "maxBrightRatio": 0.40,
         "minColorBucketCount": 10
       }
@@ -50,7 +51,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.04,
+        "minNonBlackRatio": 0.018,
         "maxBrightRatio": 0.40,
         "minColorBucketCount": 10
       }
@@ -72,7 +73,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.04,
+        "minNonBlackRatio": 0.02,
         "maxBrightRatio": 0.35,
         "minColorBucketCount": 10
       }
@@ -84,7 +85,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.025,
+        "minNonBlackRatio": 0.013,
         "maxBrightRatio": 0.35,
         "minColorBucketCount": 10
       }
@@ -105,7 +106,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.04,
+        "minNonBlackRatio": 0.017,
         "minColorBucketCount": 10
       }
     },
@@ -124,7 +125,7 @@
       "image": {
         "minWidth": 320,
         "minHeight": 600,
-        "minNonBlackRatio": 0.04,
+        "minNonBlackRatio": 0.016,
         "minColorBucketCount": 10
       }
     }

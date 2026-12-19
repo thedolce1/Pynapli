@@ -21,7 +21,6 @@ class AppSettingsStateHolderTest {
             val stateHolder = AppSettingsStateHolder(repository)
 
             stateHolder.load()
-            stateHolder.updateThemeMode(AppSettings.THEME_LIGHT)
             stateHolder.updateDistanceUnit(AppSettings.UNIT_IMPERIAL)
             stateHolder.updateNotificationDetail(AppSettings.NOTIFICATION_STANDARD)
             stateHolder.updateActivityNotifications(false)
@@ -31,7 +30,7 @@ class AppSettingsStateHolderTest {
             val saved = stateHolder.saveDraft()
 
             assertTrue(saved)
-            assertEquals(AppSettings.THEME_LIGHT, stateHolder.state.value.settings.themeMode)
+            assertEquals(AppSettings.THEME_DARK, stateHolder.state.value.settings.themeMode)
             assertEquals(AppSettings.UNIT_IMPERIAL, stateHolder.state.value.settings.distanceUnit)
             assertEquals(AppSettings.NOTIFICATION_STANDARD, stateHolder.state.value.settings.notificationDetail)
             assertEquals(false, stateHolder.state.value.settings.activityNotifications)
@@ -39,6 +38,22 @@ class AppSettingsStateHolderTest {
             assertEquals(23 * 60, stateHolder.state.value.settings.quietHoursStartMinute)
             assertEquals(7 * 60, stateHolder.state.value.settings.quietHoursEndMinute)
             assertEquals(stateHolder.state.value.settings, repository.settings)
+        }
+
+    @Test
+    fun storedLightOrSystemThemeLoadsAsDark() =
+        runTest {
+            listOf(AppSettings.THEME_LIGHT, AppSettings.THEME_SYSTEM).forEach { stored ->
+                val repository = InMemoryAppSettingsRepository(AppSettings(themeMode = stored))
+                val stateHolder = AppSettingsStateHolder(repository)
+
+                stateHolder.load()
+
+                assertEquals(AppSettings.THEME_DARK, stateHolder.state.value.settings.themeMode)
+                assertEquals(AppSettings.THEME_DARK, stateHolder.state.value.draft.themeMode)
+                assertTrue(stateHolder.saveDraft())
+                assertEquals(AppSettings.THEME_DARK, repository.settings.themeMode)
+            }
         }
 
     @Test
@@ -101,7 +116,8 @@ class AppSettingsStateHolderTest {
 
             val settings = repository.load()
 
-            assertEquals(AppSettings.THEME_LIGHT, settings.themeMode)
+            // Dark-only: a light theme stored by an older build loads as dark and is written back as dark.
+            assertEquals(AppSettings.THEME_DARK, settings.themeMode)
             assertEquals(AppSettings.UNIT_IMPERIAL, settings.distanceUnit)
             assertEquals(AppSettings.NOTIFICATION_STANDARD, settings.notificationDetail)
             assertEquals(false, settings.messageNotifications)

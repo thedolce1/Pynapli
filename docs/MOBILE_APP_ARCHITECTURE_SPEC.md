@@ -537,7 +537,7 @@ Manual/device:
 - Low network.
 - Location denied.
 - Notification denied.
-- Dark/light mode.
+- Device in light mode (the app is dark-only and must stay dark, with light system-bar icons).
 - Large text.
 
 ## Implementation Checklist

@@ -58,7 +58,7 @@
             'justify-content:center;padding:16px;box-sizing:border-box;background:rgba(0,0,0,0.8);';
         var card = document.createElement('div');
         card.style.cssText = 'width:100%;max-width:360px;box-sizing:border-box;padding:24px 20px 12px;' +
-            'border-radius:20px;background:#121216;border:1px solid #23232C;display:flex;flex-direction:column;' +
+            'border-radius:20px;background:#1A1221;border:1px solid #2D2236;display:flex;flex-direction:column;' +
             'align-items:center;gap:16px;font:400 14px/1.5 system-ui,sans-serif;color:#F5F2EC;';
         var heading = document.createElement('div');
         heading.textContent = title;

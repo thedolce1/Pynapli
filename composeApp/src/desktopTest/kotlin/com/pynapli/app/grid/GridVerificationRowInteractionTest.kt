@@ -33,7 +33,7 @@ class GridVerificationRowInteractionTest {
             val profileDetailStateHolder = ProfileDetailStateHolder(SamplePublicProfileRepository())
 
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 390.dp, height = 844.dp)) {
                         GridScreen(
                             stateHolder = gridStateHolder,

@@ -59,7 +59,7 @@ class SwipeCardIdentityUiTest {
         viewerTags: ProfileTagSet? = null,
     ) {
         setContent {
-            PynapliTheme(themeMode = "dark") {
+            PynapliTheme {
                 Box(modifier = Modifier.size(width = 400.dp, height = 800.dp)) {
                     SwipeScreenContent(
                         state = SwipeUiState(cards = listOf(card)),
@@ -129,7 +129,7 @@ class SwipeCardIdentityUiTest {
         runComposeUiTest {
             var shown by mutableStateOf(card(visitingFrom = "2026-12-05", visitingUntil = "2026-12-07"))
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(width = 400.dp, height = 800.dp)) {
                         SwipeCardStack(
                             cards = listOf(shown),

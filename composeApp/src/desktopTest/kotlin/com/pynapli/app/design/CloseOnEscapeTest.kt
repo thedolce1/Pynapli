@@ -32,7 +32,7 @@ class CloseOnEscapeTest {
         runComposeUiTest {
             var closes = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(900.dp, 700.dp).closeOnEscape { closes += 1 })
                 }
             }
@@ -47,7 +47,7 @@ class CloseOnEscapeTest {
         runComposeUiTest {
             var closes = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     var text by remember { mutableStateOf("half-written bio") }
                     Column(modifier = Modifier.size(900.dp, 700.dp).closeOnEscape { closes += 1 }) {
                         OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.testTag("field"))
@@ -66,7 +66,7 @@ class CloseOnEscapeTest {
         runComposeUiTest {
             var closes = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     Box(modifier = Modifier.size(900.dp, 700.dp).closeOnEscape { closes += 1 })
                 }
             }
@@ -83,7 +83,7 @@ class CloseOnEscapeTest {
             var closes = 0
             var backs = 0
             setContent {
-                PynapliTheme(themeMode = "dark") {
+                PynapliTheme {
                     @Suppress("DEPRECATION")
                     BackHandler { backs += 1 }
                     Box(modifier = Modifier.size(900.dp, 700.dp).closeOnEscape { closes += 1 })

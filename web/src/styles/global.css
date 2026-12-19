@@ -3,22 +3,24 @@
 
 :root {
   /* Surfaces */
-  --bg: #0b0b0e;
-  --surface: #121216;
-  --surface-raised: #16161c;
-  --surface-pressed: #1e1e26;
-  --border: #23232c;
-  --border-soft: #1b1b22;
+  --bg: #150e1b;
+  --surface: #1a1221;
+  --surface-raised: #201727;
+  --surface-pressed: #25192e;
+  --border: #2d2236;
+  --border-soft: #231a2b;
 
   /* Text (warm off-white, not pure white) */
   --text: #f5f2ec;
   --text-2: #a8a29a;
   /* Tertiary lifted to #8A847C for AA contrast on the public site (matches the app's a11y fix). */
   --text-3: #8a847c;
+  /* Dark ink on the honey-gold accent (PynapliColors.TextInverse). */
+  --text-inverse: #0a0a0c;
 
   /* Accent + semantics (from the app; accent used sparingly) */
-  --gold: #ffc928;
-  --gold-soft: rgba(255, 201, 40, 0.12);
+  --gold: #f5b544;
+  --gold-soft: color-mix(in srgb, var(--gold) 12%, transparent);
   --online: #18d77a;
   --danger: #ff4d5e;
   --info: #4da3ff;
@@ -86,7 +88,7 @@ body::after {
 
 ::selection {
   background: var(--gold);
-  color: #1a1400;
+  color: var(--text-inverse);
 }
 
 /* Visible keyboard focus (accessibility). */
@@ -168,9 +170,9 @@ p {
 }
 .btn-gold {
   --_bg: var(--gold);
-  --_fg: #1a1400;
+  --_fg: var(--text-inverse);
   --_bd: var(--gold);
-  box-shadow: 0 8px 30px -10px rgba(255, 201, 40, 0.5);
+  box-shadow: 0 8px 30px -10px color-mix(in srgb, var(--gold) 50%, transparent);
 }
 .btn-ghost {
   --_fg: var(--text-2);
