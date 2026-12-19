@@ -7,21 +7,28 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import com.pynapli.app.activity.ActivityTabUi
 import com.pynapli.app.activity.openFromActivity
 import com.pynapli.app.auth.AuthScreen
 import com.pynapli.app.design.PynapliTheme
+import com.pynapli.app.design.PynapliToastHost
+import com.pynapli.app.design.PynapliToastTokens
 import com.pynapli.app.design.PynapliWindowSizeClass
 import com.pynapli.app.design.currentPynapliWindowSizeClass
 import com.pynapli.app.media.MediaAlbumKindUi
@@ -401,6 +408,7 @@ fun PynapliApp(
         // untouched (bottom bar); Medium+ swaps it for a navigation rail so wide
         // windows (web/desktop/tablet) never render a stretched phone chrome.
         val windowSizeClass = currentPynapliWindowSizeClass()
+        var bottomBarHeightPx by remember { mutableIntStateOf(0) }
         val onNavTabSelected: (PynapliTab) -> Unit = { tab ->
             if (selectedTab == PynapliTab.Messages && tab != PynapliTab.Messages && conversationState.visible) {
                 conversationActions.dismiss()
@@ -510,13 +518,16 @@ fun PynapliApp(
                 Column(modifier = Modifier.fillMaxSize()) {
                     mainContent()
 
-                    PynapliBottomNavigation(
-                        selectedTab = selectedTab,
-                        unreadMessages = messagesState.unreadCount,
-                        activityBadgeCount = activityState.activityBadgeCount,
-                        onTabSelected = onBottomNavSelected,
-                        activityBadgeDot = activityState.activityBadgeDotOnly,
-                    )
+                    // Measured (it includes the navigation-bar inset) so the toast sits just above it.
+                    Box(modifier = Modifier.onSizeChanged { bottomBarHeightPx = it.height }) {
+                        PynapliBottomNavigation(
+                            selectedTab = selectedTab,
+                            unreadMessages = messagesState.unreadCount,
+                            activityBadgeCount = activityState.activityBadgeCount,
+                            onTabSelected = onBottomNavSelected,
+                            activityBadgeDot = activityState.activityBadgeDotOnly,
+                        )
+                    }
                 }
             } else {
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -656,6 +667,23 @@ fun PynapliApp(
                 partnerLink = profileLinksState.toStorePartnerLink(),
             )
         }
+
+        // UI-4: the app's one toast host. After the shell and the in-tree overlays (Tonight, Psync) so a toast
+        // shows over them; sheets and dialogs are their own windows, so they stay above it. On phones it clears the
+        // bottom bar (measured above, insets included); wide windows have a rail, so it clears the system bars.
+        PynapliToastHost(
+            bus = graph.toastBus,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (windowSizeClass == PynapliWindowSizeClass.Compact) {
+                            Modifier.padding(bottom = with(LocalDensity.current) { bottomBarHeightPx.toDp() })
+                        } else {
+                            Modifier.navigationBarsPadding()
+                        },
+                    ).padding(bottom = PynapliToastTokens.BottomGap),
+        )
 
         // Square-crop step for a freshly picked profile photo; composed last so it
         // draws above the shell and every overlay.

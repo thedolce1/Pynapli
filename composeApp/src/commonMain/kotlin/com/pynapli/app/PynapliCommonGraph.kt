@@ -8,6 +8,7 @@ import com.pynapli.app.auth.AuthStateHolder
 import com.pynapli.app.auth.SocialSignInProvider
 import com.pynapli.app.conversation.ApiConversationRepository
 import com.pynapli.app.conversation.ConversationStateHolder
+import com.pynapli.app.design.PynapliToastBus
 import com.pynapli.app.grid.ApiFavoritesRepository
 import com.pynapli.app.grid.ApiGridFeedRepository
 import com.pynapli.app.grid.ApiSavedGridFilterRepository
@@ -132,6 +133,12 @@ class PynapliCommonGraph(
      */
     messageNotificationTray: MessageNotificationTray = NoOpMessageNotificationTray,
 ) {
+    /**
+     * UI-4: the app-wide toast channel (design/PynapliToast.kt), a SharedFlow of one-off messages. One instance: a
+     * state holder that wants to toast takes it in its constructor here, and the shell's one host shows it.
+     */
+    val toastBus: PynapliToastBus = PynapliToastBus()
+
     val gridStateHolder: GridStateHolder =
         GridStateHolder(
             // G3-C "Browse a city": the browse token rides on every Grid request while browsing.
@@ -433,6 +440,7 @@ class PynapliCommonGraph(
             boostStateHolder = boostStateHolder,
             genderGateStateHolder = genderGateStateHolder,
             presenceStreamClient = psyncPresenceStreamClient,
+            toastBus = toastBus,
         )
     }
 
