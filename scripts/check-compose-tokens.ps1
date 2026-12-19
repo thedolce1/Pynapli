@@ -19,6 +19,12 @@
 # modifier and clickable Material control must carry `handCursor(...)` (design/PynapliPointer.kt).
 # Scrims (`indication = null`) are exempt: a hand over the whole backdrop would be wrong.
 #
+# Warn-only (slice UI-3, flips to a failure in UI-32): material3 Button / TextButton / OutlinedButton /
+# FilledTonalButton / ElevatedButton outside design/. PynapliButton (design/PynapliButton.kt) is the
+# app's one button; feature call sites migrate surface by surface, so until the sweep this rule only
+# prints the remaining count and files. It never changes the exit code: a failure inside the warning
+# scan itself is reported and swallowed, because this script runs under the pre-push hook and CI.
+#
 # Escape hatch: put `token-guard:allow` in a comment on the offending line, for the rare value that
 # is genuinely not a palette/shape decision (e.g. a pure-black text drop shadow, which is an
 # occlusion effect). Greppable, so the exceptions stay reviewable.
@@ -68,6 +74,8 @@ $rules = @(
 
 $clickableModifier = "\.(clickable|combinedClickable|selectable|toggleable)\b\s*[({]"
 $materialControl = "(?<![\w.])(TextButton|Button|OutlinedButton|IconButton|Surface|DropdownMenuItem|Switch|Slider|RangeSlider|FilterChip|NavigationRailItem|NavigationBarItem|Checkbox)\("
+$materialButton = "(?<![\w.])(Button|TextButton|OutlinedButton|FilledTonalButton|ElevatedButton)\("
+$materialButtonImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|Button|TextButton|OutlinedButton|FilledTonalButton|ElevatedButton)\s*$"
 
 # Index of the ")" closing the "(" at $open. Paren counting only; argument lists here carry no
 # unbalanced parens inside strings.
@@ -82,6 +90,8 @@ function Find-CloseParen([string]$text, [int]$open) {
 
 $failures = @()
 $scanned = 0
+$buttonWarnings = @()
+$buttonScanErrors = @()
 $emptyRoots = @()
 
 foreach ($root in $roots) {
@@ -152,12 +162,57 @@ foreach ($root in $roots) {
                     }
                 }
             }
+
+            # Warn-only: material3 buttons that should become PynapliButton. Wrapped so nothing in
+            # this scan can fail the script (see the header).
+            try {
+                if ($text -match $materialButtonImport) {
+                    $kinds = @()
+                    foreach ($match in [regex]::Matches($text, $materialButton)) {
+                        $lineIndex = ($text.Substring(0, $match.Index) -split "`n").Count - 1
+                        $current = $lines[$lineIndex]
+                        $above = if ($lineIndex -ge 1) { $lines[$lineIndex - 1] } else { "" }
+                        if ($current.TrimStart().StartsWith("//") -or $current.TrimStart().StartsWith("*") -or $current -match "\bfun\s+\w+\(") { continue }
+                        if ($current -match "token-guard:allow" -or $above -match "token-guard:allow") { continue }
+                        $kinds += $match.Groups[1].Value
+                    }
+                    if (@($kinds).Count -gt 0) {
+                        $breakdown = @($kinds | Group-Object | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ", "
+                        $buttonWarnings += [pscustomobject]@{
+                            File      = $relative.TrimStart("\", "/")
+                            Count     = @($kinds).Count
+                            Breakdown = $breakdown
+                        }
+                    }
+                }
+            } catch {
+                $buttonScanErrors += "$($relative.TrimStart("\", "/")): $($_.Exception.Message)"
+            }
         }
     if ($scanned -eq $scannedBefore) { $emptyRoots += $root }
 }
 
 if ($emptyRoots) {
     throw "Compose token check scanned 0 files under $($emptyRoots -join ', ') - refusing to report a pass."
+}
+
+# Warn-only report (UI-3; becomes a failure in UI-32). Printed before the failure check so it shows on
+# both a pass and a fail, and never touches the exit code.
+try {
+    if (@($buttonWarnings).Count -gt 0) {
+        $buttonTotal = (@($buttonWarnings) | Measure-Object -Property Count -Sum).Sum
+        Write-Host ""
+        Write-Host ("Compose button WARNING (warn-only until UI-32): {0} material3 button call(s) outside design/ in {1} file(s); migrate them to PynapliButton (design/PynapliButton.kt):" -f $buttonTotal, @($buttonWarnings).Count) -ForegroundColor Yellow
+        foreach ($w in (@($buttonWarnings) | Sort-Object File)) {
+            Write-Host ("  {0}: {1} ({2})" -f $w.File, $w.Count, $w.Breakdown) -ForegroundColor DarkYellow
+        }
+        Write-Host ""
+    }
+    foreach ($e in $buttonScanErrors) {
+        Write-Host "Compose button warning scan skipped a file (not a failure): $e" -ForegroundColor DarkYellow
+    }
+} catch {
+    Write-Host "Compose button warning report could not be printed (not a failure): $($_.Exception.Message)" -ForegroundColor DarkYellow
 }
 
 if ($failures.Count -gt 0) {

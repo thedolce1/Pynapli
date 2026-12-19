@@ -16,8 +16,8 @@ import androidx.compose.ui.unit.sp
 // Pynapli is dark-only (founder 2026-12-18, like Grindr): there is one scheme and no light or
 // system variant. The scheme derives from the token objects so PynapliColors is the single source of truth:
 // editing a token updates the Material scheme (and every MaterialTheme.colorScheme call site)
-// without re-hardcoding hexes. `onError` is set explicitly so destructive buttons render light
-// text on the danger red rather than Material's default dark maroon.
+// without re-hardcoding hexes. `onError` is TextInverse, the same dark text the Destructive button
+// puts on Danger (6.1:1, UI-3); light text on that red is only 2.9:1, which failed AA on badges.
 //
 // The dark scheme fills EVERY Material role (UI-1, plum night). A role left at its default keeps
 // Material's baseline lavender/cool-grey, which leaked into stock dialogs (surfaceContainerHigh),
@@ -53,7 +53,7 @@ private val PynapliDarkColors: ColorScheme =
         inverseSurface = PynapliColors.TextPrimary,
         inverseOnSurface = PynapliColors.Black,
         error = PynapliColors.Danger,
-        onError = PynapliColors.TextPrimary,
+        onError = PynapliColors.TextInverse,
         errorContainer = PynapliColors.DangerContainer,
         onErrorContainer = PynapliColors.TextPrimary,
         outline = PynapliColors.Outline,

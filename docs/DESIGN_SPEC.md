@@ -19,8 +19,8 @@ Token **values** live in code, not here:
   lavender, and `MaterialTheme.shapes` is built from `PynapliShape`.
 - Spacing, layout, widths, header, shapes, sheets, motion, grid tile and swipe card:
   `design/PynapliDimens.kt` (`PynapliSpacing`, `PynapliLayout`, `PynapliContentWidth`,
-  `PynapliHeaderTokens`, `PynapliShape`, `PynapliSheetTokens`, `PynapliMotion`,
-  `GridTileTokens`, `SwipeCardTokens`).
+  `PynapliHeaderTokens`, `PynapliButtonTokens`, `PynapliShape`, `PynapliSheetTokens`,
+  `PynapliMotion`, `GridTileTokens`, `SwipeCardTokens`).
 - Type: the Material `Typography` in `design/PynapliTheme.kt` is the **only** type scale (UI-2
   deleted the parallel `PynapliType` sizes). Use `MaterialTheme.typography.<role>`; a call site may
   override weight or colour, not the family.
@@ -54,8 +54,9 @@ Rules:
   Surface `#1A1221`, SurfaceRaised `#201727`, SurfacePressed `#25192E`, BorderSoft `#231A2B`, Border
   `#2D2236`. Control tokens sit outside the text ladder: `ControlTrack` `#44344F` (inactive slider
   and switch tracks, selected filter chip, nav indicator; not a TextTertiary surface), `Outline`
-  `#74647E` (text-field borders, unchecked checkbox/switch; 3.5:1 on bg) and `OutlineSubtle`
-  `#5A4A64` (OutlinedButton and FilterChip borders; 2.3:1 on bg). SurfacePressed is the ceiling: `TextTertiary` is 4.51:1 on it, so no text surface may
+  `#74647E` (text-field borders, unchecked checkbox/switch, the `PynapliButton` Secondary border;
+  3.5:1 on bg) and `OutlineSubtle` `#5A4A64` (the `outlineVariant` role: stock OutlinedButton until
+  migrated, FilterChip borders; 2.3:1 on bg). SurfacePressed is the ceiling: `TextTertiary` is 4.51:1 on it, so no text surface may
   be lighter. Warning `#FFA23A` stays (CIEDE2000 ΔE 8.5 from honey, hue 32° vs 38°: pair it with an
   icon or label, not colour alone). Route every accent use
   through that token so a swap is one edit. Gold is a premium/highlight accent, never the whole UI.
@@ -120,6 +121,54 @@ double tap zooms 1x-4x; zoomed, a drag pans within the photo; at 1x a swipe chan
 downward drag closes. Back, Esc, the close button and a downward drag at 1x close it; Left/Right change photo; "Photo n of m" with Next, Previous and Close is exposed to screen readers; reduced motion plays no animation; the hero is
 left on the photo the viewer was on. Its one action, Message, does what the profile's Message does
 and is hidden whenever that is hidden or off.
+
+## Buttons
+
+`design/PynapliButton.kt` is the app's one button (slice UI-3). Feature code uses
+`PynapliButton(text, onClick, modifier, style, size, enabled, isLoading, leadingIcon)`, not Material
+`Button` / `TextButton` / `OutlinedButton`; call sites outside `design/` migrate surface by surface
+(UI-24 auth and onboarding, the other surface slices, UI-32 for the rest). Filter and toggle chips
+are `PynapliPill`; the provider sign-in buttons are `PynapliSocialButton` (below).
+
+- **One primary per surface.** Honey gold is the single most important action, nothing else. Every
+  other action on the surface is Secondary, Text or Dismissive, so a gold Cancel or a gold "Manage
+  photos" next to a gold Save never happens again.
+- **Styles** (all colours are `PynapliColors` tokens, label in `typography.labelLarge`, `PillShape`):
+
+  | Style | Fill | Label | Border | Use |
+  |---|---|---|---|---|
+  | Primary | `Accent` | `TextInverse` (10.9:1) | none | the one main action |
+  | Secondary | none | `TextPrimary` | 1dp `Outline` (3.5:1 on bg) | a real alternative: Decline, Check out |
+  | Text | none | `TextPrimary` | none | a low-emphasis inline action: "Send a new code" |
+  | Dismissive | none | `TextSecondary` | none | Cancel, Not now, Back |
+  | Destructive | `Danger` | `TextInverse` | none | irreversible actions: Block, Delete |
+
+- **Destructive choice.** Measured from the tokens (WCAG relative luminance): `TextInverse` `#0A0A0C`
+  on `Danger` `#FF4D5E` is **6.10:1**, which clears 4.5:1 for normal text, so Destructive is the
+  filled red button. The alternative, `Danger` text on `DangerContainer` `#351317` with a Danger
+  border, is 5.15:1 and was not needed. A filled red reads as unmistakably final, which is the job.
+- **Sizes** (`PynapliButtonTokens`): Large is 48dp tall (the height of `PynapliSocialButton`) with
+  20dp side padding, for full-width and stand-alone calls to action. Compact is 36dp tall with 14dp
+  side padding, for rows, dialogs and floating cards. Both are minimum heights with 8dp vertical
+  padding, so a wrapped or large-font label grows the pill instead of clipping on its curved edge. Compact still reserves the 48dp touch target
+  (`minimumInteractiveComponentSize`), so a 36dp button is never a 36dp target.
+- **Loading** (`isLoading`): a 20dp spinner with a 2dp stroke takes the label's place in a short
+  cross-fade (instant under reduced motion). The label stays laid out, invisible, so the button keeps
+  its width and height and nothing below it jumps (ONB-3). Clicks are ignored, the colours stay
+  active (the action is running, not unavailable) and screen readers hear "Loading". Use it for every
+  submitting button instead of swapping in a bare `CircularProgressIndicator`.
+- **Disabled** (`enabled = false`) swaps tokens rather than fading: filled styles go to
+  `SurfacePressed` with `TextTertiary` (4.51:1), Secondary keeps a hairline `Border` with a
+  `TextTertiary` label, Text and Dismissive go `TextTertiary`. Clicks are ignored and the hand cursor
+  is dropped.
+- **Pressed, hovered, focused**: a state layer of the label colour over the fill at
+  `PynapliButtonTokens` alphas (hover 8%, focus 10%, pressed 10%, the Material 3 values). Those three
+  constants are the only alpha a button uses.
+- **Leading icon** (`leadingIcon`): 18dp, 8dp before the label, tinted with the label colour.
+- **Guard:** `scripts/check-compose-tokens.ps1` prints a warn-only list of material3 `Button`,
+  `TextButton`, `OutlinedButton`, `FilledTonalButton` and `ElevatedButton` calls outside `design/`
+  (total, then each file with a per-kind count). It never changes the exit code until UI-32 makes it
+  a failure.
 
 ## Sign-in provider buttons
 
