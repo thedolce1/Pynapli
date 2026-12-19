@@ -461,11 +461,11 @@ private fun BirthdateField(
                     Modifier
                         .matchParentSize()
                         .clip(PynapliShape.CardShape)
-                        .handCursor()
                         .semantics {
                             contentDescription = "Birthdate, " + (parsed?.let { formatBirthdate(it) } ?: "not set")
                             if (errorMessage != null) error(errorMessage)
-                        }.clickable(onClickLabel = "Choose birthdate", role = Role.Button) { showPicker = true },
+                        }.handCursor()
+                        .clickable(onClickLabel = "Choose birthdate", role = Role.Button) { showPicker = true },
             )
         }
     }
