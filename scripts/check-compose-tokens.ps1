@@ -25,6 +25,12 @@
 # prints the remaining count and files. It never changes the exit code: a failure inside the warning
 # scan itself is reported and swallowed, because this script runs under the pre-push hook and CI.
 #
+# Warn-only (slice UI-4, flips with the button rule in UI-32): material3 AlertDialog / BasicAlertDialog /
+# DropdownMenu / DropdownMenuItem outside design/. PynapliDialog / PynapliConfirmDialog (design/PynapliDialog.kt,
+# design/PynapliConfirmDialog.kt) and PynapliMenu / PynapliMenuItem (design/PynapliMenu.kt) are the app's
+# dialogs and menus; UI-4 migrated every call site, so this list should stay empty. Same contract as the
+# button warning: it prints, and never changes the exit code.
+#
 # Escape hatch: put `token-guard:allow` in a comment on the offending line, for the rare value that
 # is genuinely not a palette/shape decision (e.g. a pure-black text drop shadow, which is an
 # occlusion effect). Greppable, so the exceptions stay reviewable.
@@ -76,6 +82,8 @@ $clickableModifier = "\.(clickable|combinedClickable|selectable|toggleable)\b\s*
 $materialControl = "(?<![\w.])(TextButton|Button|OutlinedButton|IconButton|Surface|DropdownMenuItem|Switch|Slider|RangeSlider|FilterChip|NavigationRailItem|NavigationBarItem|Checkbox)\("
 $materialButton = "(?<![\w.])(Button|TextButton|OutlinedButton|FilledTonalButton|ElevatedButton)\("
 $materialButtonImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|Button|TextButton|OutlinedButton|FilledTonalButton|ElevatedButton)\s*$"
+$materialPopup = "(?<![\w.])(AlertDialog|BasicAlertDialog|DropdownMenu|DropdownMenuItem)\("
+$materialPopupImport = "(?m)^import\s+androidx\.compose\.material3\.(\*|AlertDialog|BasicAlertDialog|DropdownMenu|DropdownMenuItem)\s*$"
 
 # Index of the ")" closing the "(" at $open. Paren counting only; argument lists here carry no
 # unbalanced parens inside strings.
@@ -92,6 +100,7 @@ $failures = @()
 $scanned = 0
 $buttonWarnings = @()
 $buttonScanErrors = @()
+$popupWarnings = @()
 $emptyRoots = @()
 
 foreach ($root in $roots) {
@@ -188,6 +197,31 @@ foreach ($root in $roots) {
             } catch {
                 $buttonScanErrors += "$($relative.TrimStart("\", "/")): $($_.Exception.Message)"
             }
+
+            # Warn-only (UI-4): material3 dialogs and menus that should be PynapliDialog / PynapliMenu.
+            try {
+                if ($text -match $materialPopupImport) {
+                    $kinds = @()
+                    foreach ($match in [regex]::Matches($text, $materialPopup)) {
+                        $lineIndex = ($text.Substring(0, $match.Index) -split "`n").Count - 1
+                        $current = $lines[$lineIndex]
+                        $above = if ($lineIndex -ge 1) { $lines[$lineIndex - 1] } else { "" }
+                        if ($current.TrimStart().StartsWith("//") -or $current.TrimStart().StartsWith("*") -or $current -match "\bfun\s+\w+\(") { continue }
+                        if ($current -match "token-guard:allow" -or $above -match "token-guard:allow") { continue }
+                        $kinds += $match.Groups[1].Value
+                    }
+                    if (@($kinds).Count -gt 0) {
+                        $breakdown = @($kinds | Group-Object | Sort-Object Name | ForEach-Object { "$($_.Name) $($_.Count)" }) -join ", "
+                        $popupWarnings += [pscustomobject]@{
+                            File      = $relative.TrimStart("\", "/")
+                            Count     = @($kinds).Count
+                            Breakdown = $breakdown
+                        }
+                    }
+                }
+            } catch {
+                $buttonScanErrors += "$($relative.TrimStart("\", "/")) (dialog/menu scan): $($_.Exception.Message)"
+            }
         }
     if ($scanned -eq $scannedBefore) { $emptyRoots += $root }
 }
@@ -196,7 +230,7 @@ if ($emptyRoots) {
     throw "Compose token check scanned 0 files under $($emptyRoots -join ', ') - refusing to report a pass."
 }
 
-# Warn-only report (UI-3; becomes a failure in UI-32). Printed before the failure check so it shows on
+# Warn-only reports (buttons UI-3, dialogs/menus UI-4; become failures in UI-32). Printed before the failure check so it shows on
 # both a pass and a fail, and never touches the exit code.
 try {
     if (@($buttonWarnings).Count -gt 0) {
@@ -204,6 +238,15 @@ try {
         Write-Host ""
         Write-Host ("Compose button WARNING (warn-only until UI-32): {0} material3 button call(s) outside design/ in {1} file(s); migrate them to PynapliButton (design/PynapliButton.kt):" -f $buttonTotal, @($buttonWarnings).Count) -ForegroundColor Yellow
         foreach ($w in (@($buttonWarnings) | Sort-Object File)) {
+            Write-Host ("  {0}: {1} ({2})" -f $w.File, $w.Count, $w.Breakdown) -ForegroundColor DarkYellow
+        }
+        Write-Host ""
+    }
+    if (@($popupWarnings).Count -gt 0) {
+        $popupTotal = (@($popupWarnings) | Measure-Object -Property Count -Sum).Sum
+        Write-Host ""
+        Write-Host ("Compose dialog/menu WARNING (warn-only until UI-32): {0} material3 AlertDialog/DropdownMenu call(s) outside design/ in {1} file(s); use PynapliDialog / PynapliConfirmDialog / PynapliMenu (design/):" -f $popupTotal, @($popupWarnings).Count) -ForegroundColor Yellow
+        foreach ($w in (@($popupWarnings) | Sort-Object File)) {
             Write-Host ("  {0}: {1} ({2})" -f $w.File, $w.Count, $w.Breakdown) -ForegroundColor DarkYellow
         }
         Write-Host ""

@@ -1,15 +1,10 @@
 package com.pynapli.app.profilehub
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,9 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.dp
+import com.pynapli.app.design.PynapliButton
+import com.pynapli.app.design.PynapliButtonStyle
+import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliDialog
 import com.pynapli.app.design.PynapliPasswordVisibilityToggle
-import com.pynapli.app.design.handCursor
 import com.pynapli.shared.auth.PasswordRules
 
 /** Current password + new password (twice). Server errors (wrong current password) show inline. */
@@ -48,55 +45,51 @@ internal fun ChangePasswordDialog(
         }
     val canSave = !isSaving && current.isNotEmpty() && PasswordRules.problemWith(new) == null && repeat == new && new != current
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Change password") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("You'll stay signed in here. Any other phone or browser using your account will be signed out.")
-                listOf(
-                    Triple("Current password", current) { value: String -> current = value },
-                    Triple("New password", new) { value: String -> new = value },
-                    Triple("Repeat new password", repeat) { value: String -> repeat = value },
-                ).forEach { (label, value, onChange) ->
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = onChange,
-                        label = { Text(label) },
-                        singleLine = true,
-                        enabled = !isSaving,
-                        visualTransformation = transformation,
-                        trailingIcon = { PynapliPasswordVisibilityToggle(visible = visible) { visible = !visible } },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                (hint ?: errorMessage)?.let { message ->
-                    Text(
-                        text = message,
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
+    PynapliDialog(
+        onDismiss = onDismiss,
+        title = "Change password",
+        body = "You'll stay signed in here. Any other phone or browser using your account will be signed out.",
+        dismissible = !isSaving,
+        actions = {
+            PynapliButton(
+                text = "Change password",
                 onClick = { onSave(current, new) },
                 enabled = canSave,
-                modifier = Modifier.handCursor(enabled = canSave),
-            ) {
-                Text(if (isSaving) "Saving" else "Change password")
-            }
-        },
-        dismissButton = {
-            TextButton(
+                isLoading = isSaving,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            PynapliButton(
+                text = "Cancel",
                 onClick = onDismiss,
+                style = PynapliButtonStyle.Dismissive,
                 enabled = !isSaving,
-                modifier = Modifier.handCursor(enabled = !isSaving),
-            ) {
-                Text("Cancel")
-            }
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
-    )
+    ) {
+        listOf(
+            Triple("Current password", current) { value: String -> current = value },
+            Triple("New password", new) { value: String -> new = value },
+            Triple("Repeat new password", repeat) { value: String -> repeat = value },
+        ).forEach { (label, value, onChange) ->
+            OutlinedTextField(
+                value = value,
+                onValueChange = onChange,
+                label = { Text(label) },
+                singleLine = true,
+                enabled = !isSaving,
+                visualTransformation = transformation,
+                trailingIcon = { PynapliPasswordVisibilityToggle(visible = visible) { visible = !visible } },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        (hint ?: errorMessage)?.let { message ->
+            Text(
+                text = message,
+                color = PynapliColors.Danger,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+    }
 }

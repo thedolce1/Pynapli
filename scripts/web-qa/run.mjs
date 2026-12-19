@@ -576,18 +576,20 @@ async function authWalk() {
     await authShot(browser, '08-hub-bottom');
     await browser.click(layout.cx, logoutRow.lastY);
     await sleep(1000);
-    // The dialog's confirm button is its bottom-right control: find the dialog's button row on a few
-    // lines right of centre, then take the rightmost control on that row.
-    let buttonRowY = null;
-    for (const dx of [40, 100, 160, 220]) {
-      const hits = (await scanColumn(browser, Math.round(width / 2) + dx, height)).filter(r => r.kind === 'pointer');
-      for (const hit of hits) if (buttonRowY === null || hit.lastY > buttonRowY) buttonRowY = hit.lastY;
+    // UI-4: PynapliConfirmDialog stacks full-width buttons, confirm on top and Cancel at the bottom, and
+    // the scrim keeps the hub's rows from showing a hand. So the dialog's controls are the only pointer
+    // regions down the centre line, and the topmost is Log out. The 8dp gap between the buttons is about
+    // one probe step, so the two may scan as one region; its top (+ edgeInsetPx) is still Log out.
+    let dialogButtons = [];
+    for (const dx of [0, 40, 80]) {
+      dialogButtons = (await scanColumn(browser, Math.round(width / 2) + dx, height)).filter(r => r.kind === 'pointer');
+      if (dialogButtons.length >= 1) break;
     }
-    if (buttonRowY === null) throw new Error('Log out dialog: no buttons found');
-    const dialogButtons = (await scanRow(browser, buttonRowY, Math.round(width * 0.2), Math.round(width * 0.8))).filter(s => s.kind === 'pointer');
+    if (dialogButtons.length < 1) throw new Error('Log out dialog: no buttons found');
+    const confirmButton = dialogButtons[0];
     await authShot(browser, '09-logout-dialog');
     since = browser.requests.length;
-    await browser.click(dialogButtons.at(-1).lastX, buttonRowY);
+    await browser.click(Math.round(width / 2), confirmButton.y);
     const logout = await browser.waitForRequest('POST', '/v1/auth/logout', { since });
     check('auth walk: Log out signs out on the server', logout?.status === 200, `status=${logout?.status}`);
     const backAtLogin = await browser.waitForPath('/login', 10000);

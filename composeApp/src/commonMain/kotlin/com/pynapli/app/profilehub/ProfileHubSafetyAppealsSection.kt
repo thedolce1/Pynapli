@@ -1,11 +1,7 @@
 package com.pynapli.app.profilehub
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -17,7 +13,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import com.pynapli.app.design.PynapliButton
+import com.pynapli.app.design.PynapliButtonStyle
+import com.pynapli.app.design.PynapliDialog
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Security
@@ -94,30 +92,33 @@ private fun AppealRestrictionDialog(
 ) {
     var reason by remember { mutableStateOf("") }
     val canSend = reason.trim().length >= MIN_APPEAL_REASON
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Appeal a restriction") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Tell our safety team what happened. A person reviews every appeal.")
-                OutlinedTextField(
-                    value = reason,
-                    onValueChange = { reason = it.take(APPEAL_REASON_MAX_LENGTH) },
-                    label = { Text("What happened?") },
-                    minLines = 3,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+    PynapliDialog(
+        onDismiss = onDismiss,
+        title = "Appeal a restriction",
+        body = "Tell our safety team what happened. A person reviews every appeal.",
+        actions = {
+            PynapliButton(
+                text = "Send appeal",
+                onClick = { onSend(reason) },
+                enabled = canSend,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            PynapliButton(
+                text = "Cancel",
+                onClick = onDismiss,
+                style = PynapliButtonStyle.Dismissive,
+                modifier = Modifier.fillMaxWidth(),
+            )
         },
-        confirmButton = {
-            Button(onClick = { onSend(reason) }, enabled = canSend, modifier = Modifier.handCursor(enabled = canSend)) {
-                Text("Send appeal")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, modifier = Modifier.handCursor()) { Text("Cancel") }
-        },
-    )
+    ) {
+        OutlinedTextField(
+            value = reason,
+            onValueChange = { reason = it.take(APPEAL_REASON_MAX_LENGTH) },
+            label = { Text("What happened?") },
+            minLines = 3,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
 }
 
 internal fun AppealDto.actionLabel(): String =

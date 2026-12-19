@@ -24,8 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,6 +64,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliMenu
+import com.pynapli.app.design.PynapliMenuItem
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
@@ -582,32 +582,27 @@ private fun MessageBubble(
                 }
                 if (showOverflow && !mine && openMenu != null) MessageOverflowButton(hovered || focused || menuOpen, openMenu)
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            PynapliMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                 if (canDelete) {
-                    DropdownMenuItem(
-                        text = { Text("Delete message") },
+                    PynapliMenuItem(
+                        text = "Delete message",
                         onClick = {
                             menuOpen = false
                             onDeleteMessage(message.messageId)
                         },
+                        destructive = true,
                         enabled = !isDeleting,
-                        modifier =
-                            Modifier
-                                .handCursor(enabled = !isDeleting)
-                                .testTag(ConversationTestTags.deleteMessage(message.messageId)),
+                        modifier = Modifier.testTag(ConversationTestTags.deleteMessage(message.messageId)),
                     )
                 }
                 if (canReport) {
-                    DropdownMenuItem(
-                        text = { Text("Report message") },
+                    PynapliMenuItem(
+                        text = "Report message",
                         onClick = {
                             menuOpen = false
                             onReportMessage(message.messageId)
                         },
-                        modifier =
-                            Modifier
-                                .handCursor()
-                                .testTag(ConversationTestTags.reportMessage(message.messageId)),
+                        modifier = Modifier.testTag(ConversationTestTags.reportMessage(message.messageId)),
                     )
                 }
             }

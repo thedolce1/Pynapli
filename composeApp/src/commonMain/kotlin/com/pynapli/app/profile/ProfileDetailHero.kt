@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +48,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.pynapli.app.activity.REMOVE_FROM_ACTIVITY_LABEL
 import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliMenu
+import com.pynapli.app.design.PynapliMenuItem
 import com.pynapli.app.design.PynapliPlaceholderGradients
 import com.pynapli.app.design.PynapliSemantic
 import com.pynapli.app.design.PynapliShape
@@ -497,88 +497,54 @@ private fun ProfileOverflowMenu(
                 tint = PynapliColors.OnPhotoPrimary,
             )
         }
-        DropdownMenu(
+        PynapliMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
             onRemoveFromActivity?.let { remove ->
-                DropdownMenuItem(
-                    text = { Text(REMOVE_FROM_ACTIVITY_LABEL) },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    },
+                PynapliMenuItem(
+                    text = REMOVE_FROM_ACTIVITY_LABEL,
+                    leadingIcon = Icons.Filled.Close,
                     onClick = {
                         expanded = false
                         remove()
                     },
-                    modifier = Modifier.handCursor(),
                 )
             }
             onInviteProfileLink?.let { invite ->
-                DropdownMenuItem(
-                    text = { Text("Invite to link as partners") },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Filled.PersonAdd,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    },
+                PynapliMenuItem(
+                    text = "Invite to link as partners",
+                    leadingIcon = Icons.Filled.PersonAdd,
                     onClick = {
                         expanded = false
                         invite()
                     },
-                    modifier = Modifier.handCursor(),
                 )
             }
-            DropdownMenuItem(
-                text = { Text("Hide") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.VisibilityOff,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                },
+            PynapliMenuItem(
+                text = "Hide",
+                leadingIcon = Icons.Filled.VisibilityOff,
                 onClick = {
                     expanded = false
                     onHideClick()
                 },
-                modifier = Modifier.handCursor(),
             )
-            DropdownMenuItem(
-                text = { Text("Block") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Block,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                },
+            PynapliMenuItem(
+                text = "Block",
+                leadingIcon = Icons.Filled.Block,
+                destructive = true,
                 onClick = {
                     expanded = false
                     onBlockClick()
                 },
-                modifier = Modifier.handCursor(),
             )
-            DropdownMenuItem(
-                text = { Text("Report") },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Filled.Flag,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                },
+            PynapliMenuItem(
+                text = "Report",
+                leadingIcon = Icons.Filled.Flag,
                 onClick = {
                     expanded = false
                     onReportClick()
                 },
-                modifier = Modifier.handCursor(),
             )
         }
     }

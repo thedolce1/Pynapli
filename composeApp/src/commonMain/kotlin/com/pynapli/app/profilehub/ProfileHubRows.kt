@@ -24,41 +24,19 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliMessageBand
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.ChevronRight
 
+/** The Profile hub's name for [PynapliMessageBand] (promoted to design/ in UI-4); new code calls that directly. */
 @Composable
 internal fun ProfileHubMessageBand(
     message: String,
     isError: Boolean,
     onDismiss: () -> Unit,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(PynapliShape.CardShape)
-                .background(if (isError) PynapliColors.DangerContainer else PynapliColors.SuccessContainer)
-                .border(
-                    width = 1.dp,
-                    color = if (isError) MaterialTheme.colorScheme.error else PynapliColors.SuccessBorder,
-                    shape = PynapliShape.CardShape,
-                ).handCursor()
-                .clickable(onClick = onDismiss)
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = message,
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-    }
-}
+) = PynapliMessageBand(message = message, isError = isError, onDismiss = onDismiss)
 
 @Composable
 internal fun ProfileHubSection(

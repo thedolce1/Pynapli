@@ -95,6 +95,52 @@ object PynapliButtonTokens {
 }
 
 /**
+ * `PynapliDialog` / `PynapliConfirmDialog` tokens (design/PynapliDialog.kt, docs/DESIGN_SPEC.md
+ * "Dialogs"). A dialog is a small, focused card: [MaxWidth] keeps it from stretching on a desktop
+ * monitor (wider forms belong in a `PynapliBottomSheet`, which becomes a centered card there).
+ */
+object PynapliDialogTokens {
+    val MinWidth = 280.dp
+    val MaxWidth = 400.dp
+    val Padding = 24.dp
+    val BorderWidth = 1.dp
+    val IconSize = 28.dp
+    val IconGap = 16.dp // icon to title
+    val TitleGap = 8.dp // title to body
+    val ContentGap = 12.dp // body to the content slot, and between content items
+    val ActionsGap = 24.dp // body/content to the action stack
+    val ActionSpacing = 8.dp // between stacked actions
+}
+
+/**
+ * `PynapliMenu` tokens (design/PynapliMenu.kt, docs/DESIGN_SPEC.md "Menus"). The menu sits on a
+ * raised surface with a hairline border, like the sheets and dialogs, instead of a Material tonal
+ * tint; the shadow stays at the light Material default.
+ */
+object PynapliMenuTokens {
+    val BorderWidth = 1.dp
+    val ShadowElevation = 3.dp // the Material menu default; a hairline border does the lifting, not a heavy shadow
+    val MinWidth = 180.dp
+    val IconSize = 20.dp
+}
+
+/**
+ * `PynapliToast` tokens (design/PynapliToast.kt, docs/DESIGN_SPEC.md "Toast"). Durations are in
+ * milliseconds; a toast with an action stays longer so there is time to reach it.
+ */
+object PynapliToastTokens {
+    val MaxWidth = 480.dp
+    val HorizontalMargin = 16.dp
+    val BottomGap = 12.dp // between the toast and the bottom bar / screen edge
+    val HorizontalPadding = 16.dp
+    val VerticalPadding = 12.dp
+    val BorderWidth = 1.dp
+    val SlideOffset = 24.dp
+    const val DURATION_MILLIS = 4_000L
+    const val DURATION_WITH_ACTION_MILLIS = 7_000L
+}
+
+/**
  * Corner radii, mirroring the handoff's radius vocabulary (`Pynapli-Handoff/components`).
  *
  * The handoff uses four values with distinct jobs, and the distinction between [Photo] and [Card]
@@ -106,7 +152,8 @@ object PynapliButtonTokens {
  * - [Small] — grid tiles and tiny indicators (pips, progress ticks).
  * - [Photo] — photo and thumbnail corners: album tiles, avatars, media previews.
  * - [Card] — cards, banners, message bands, list rows, inputs. The default for a bordered container.
- * - [Sheet] — bottom sheets and the wide-window dialog cards they become.
+ * - [Sheet] — bottom sheets, the wide-window dialog cards they become, and every `PynapliDialog`
+ *   ([DialogShape], all four corners).
  * - [Pill] — fully rounded chips and buttons.
  */
 object PynapliShape {
@@ -121,7 +168,7 @@ object PynapliShape {
     val PhotoShape = RoundedCornerShape(Photo)
     val CardShape = RoundedCornerShape(Card)
     val SheetShape = RoundedCornerShape(topStart = Sheet, topEnd = Sheet)
-    val DialogShape = RoundedCornerShape(Sheet) // wide-window sheet-as-dialog cards (all corners)
+    val DialogShape = RoundedCornerShape(Sheet) // PynapliDialog + wide-window sheet-as-dialog cards (all corners)
     val PillShape = RoundedCornerShape(Pill)
 }
 

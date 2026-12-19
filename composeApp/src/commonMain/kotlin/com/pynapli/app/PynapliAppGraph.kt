@@ -7,6 +7,7 @@ import com.pynapli.app.appsettings.AppSettingsStateHolder
 import com.pynapli.app.auth.AuthStateHolder
 import com.pynapli.app.auth.DevLoginCredentials
 import com.pynapli.app.conversation.ConversationStateHolder
+import com.pynapli.app.design.PynapliToastBus
 import com.pynapli.app.grid.GridStateHolder
 import com.pynapli.app.grid.SavedGridFilterStateHolder
 import com.pynapli.app.location.LocationStateHolder
@@ -83,6 +84,11 @@ class PynapliAppGraph(
     val genderGateStateHolder: com.pynapli.app.onboarding.GenderGateStateHolder? = null,
     /** P-4 L4: the presence socket client for the Psync deck's live dots; absent, Psync cards show the dealt dot. */
     val presenceStreamClient: com.pynapli.shared.network.PresenceStreamClient? = null,
+    /**
+     * UI-4: the app-wide toast channel (design/PynapliToast.kt). `PynapliApp` composes its one host; state holders
+     * that toast take the same instance from `PynapliCommonGraph.toastBus`.
+     */
+    val toastBus: PynapliToastBus = PynapliToastBus(),
 )
 
 /**
