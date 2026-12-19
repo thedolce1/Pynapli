@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliPill
@@ -65,6 +66,7 @@ internal fun QuickFilterRow(
                     text = "Favorites",
                     selected = showingFavorites,
                     onClick = onToggleFavorites,
+                    selectionRole = Role.Checkbox,
                     leading = { ChipIcon(if (showingFavorites) Icons.Filled.Star else Icons.Filled.StarBorder) },
                     modifier = Modifier.testTag(GridFavoritesTags.VIEW_FAVORITES),
                 )
@@ -98,7 +100,10 @@ internal fun QuickFilterRow(
     }
 }
 
-/** A one-tap filter chip: an active one adds a check, so the state never rests on colour alone. */
+/**
+ * A one-tap filter chip: an active one adds a check, so the state never rests on colour alone. A
+ * checkbox-role toggle with a light haptic tick (UI-6): one tap here, unlike the long filter sheet.
+ */
 @Composable
 private fun QuickChip(
     label: String,
@@ -110,6 +115,7 @@ private fun QuickChip(
         text = label,
         selected = active,
         onClick = onClick,
+        selectionRole = Role.Checkbox,
         leading =
             if (active) {
                 { ChipIcon(Icons.Filled.Check) }

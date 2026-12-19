@@ -9,9 +9,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +40,7 @@ import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliSectionTitle
 import com.pynapli.app.design.PynapliShape
+import com.pynapli.app.design.PynapliSwitch
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.security.SecureWhileShown
 import kotlinx.coroutines.delay
@@ -107,10 +109,10 @@ fun SafetyCheckInPanel(
                         style = MaterialTheme.typography.labelSmall,
                     )
                 }
-                Switch(
+                PynapliSwitch(
                     checked = shareVenueWithPartner,
                     onCheckedChange = onShareVenueWithPartnerChange,
-                    modifier = Modifier.testTag(SafetyCheckInTags.SHARE_VENUE).handCursor(),
+                    modifier = Modifier.testTag(SafetyCheckInTags.SHARE_VENUE),
                 )
             }
         }
@@ -171,12 +173,17 @@ private fun ShareMyNightForm(
         )
 
         PynapliSectionTitle("Check in every")
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             SafetyCheckInStateHolder.CHECK_IN_PRESETS.forEach { preset ->
                 PynapliPill(
                     text = presetLabel(preset),
                     selected = minutes == preset,
                     onClick = { minutes = preset },
+                    selectionRole = Role.RadioButton,
                     modifier = Modifier.testTag(SafetyCheckInTags.preset(preset)),
                 )
             }
@@ -196,7 +203,7 @@ private fun ShareMyNightForm(
                     Text("Share my area with my partner (about 2 km)", color = PynapliColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
                     Text("Tonight only. A rough area, or just your city, never your exact spot.", color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
                 }
-                Switch(checked = shareArea, onCheckedChange = { shareArea = it }, modifier = Modifier.testTag(SafetyCheckInTags.AREA).handCursor())
+                PynapliSwitch(checked = shareArea, onCheckedChange = { shareArea = it }, modifier = Modifier.testTag(SafetyCheckInTags.AREA))
             }
         }
 
@@ -302,10 +309,19 @@ private fun LiveNightCard(
             modifier = Modifier.fillMaxWidth().testTag(SafetyCheckInTags.IM_OK),
         )
         Text("Next check-in after this one", color = PynapliColors.TextTertiary, style = MaterialTheme.typography.labelSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            PynapliPill(text = "Same", selected = nextMinutes == null, onClick = { nextMinutes = null })
+        FlowRow(
+            modifier = Modifier.selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            PynapliPill(text = "Same", selected = nextMinutes == null, onClick = { nextMinutes = null }, selectionRole = Role.RadioButton)
             SafetyCheckInStateHolder.CHECK_IN_PRESETS.forEach { preset ->
-                PynapliPill(text = presetLabel(preset), selected = nextMinutes == preset, onClick = { nextMinutes = preset })
+                PynapliPill(
+                    text = presetLabel(preset),
+                    selected = nextMinutes == preset,
+                    onClick = { nextMinutes = preset },
+                    selectionRole = Role.RadioButton,
+                )
             }
         }
 

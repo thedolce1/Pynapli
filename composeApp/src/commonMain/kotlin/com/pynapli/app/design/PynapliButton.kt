@@ -71,6 +71,7 @@ internal const val PYNAPLI_BUTTON_LOADING_STATE = "Loading"
  * - [leadingIcon] draws an 18dp icon before the label in the label colour.
  *
  * Always reserves the 48dp minimum touch target, even at the 36dp [PynapliButtonSize.Compact] height.
+ * A [PynapliButtonStyle.Primary] press gives a light haptic tick (`PynapliHaptics.press`, UI-6).
  */
 @Composable
 fun PynapliButton(
@@ -98,6 +99,7 @@ fun PynapliButton(
             else -> 0f
         }
     val reducedMotion = rememberReducedMotion()
+    val haptics = rememberPynapliHaptics()
     val loadingProgress by animateFloatAsState(
         targetValue = if (isLoading) 1f else 0f,
         animationSpec = if (reducedMotion) snap() else PynapliMotion.standardTween(durationMillis = PynapliMotion.FAST),
@@ -125,7 +127,11 @@ fun PynapliButton(
                     indication = null, // the state layer above is the press/hover/focus feedback
                     enabled = clickable,
                     role = Role.Button,
-                    onClick = onClick,
+                    onClick = {
+                        // UI-6: a light tick on the one main action; silent on the web and desktop.
+                        if (style == PynapliButtonStyle.Primary) haptics.press()
+                        onClick()
+                    },
                 ).semantics { if (isLoading) stateDescription = PYNAPLI_BUTTON_LOADING_STATE }
                 .padding(
                     horizontal = if (textOnly) PynapliButtonTokens.TextHorizontalPadding else size.horizontalPadding(),

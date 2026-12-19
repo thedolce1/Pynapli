@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,6 +25,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliButtonStyle
+import com.pynapli.app.design.PynapliCheckboxRow
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliConfirmDialog
 import com.pynapli.app.design.PynapliDialog
@@ -68,19 +68,13 @@ internal fun BlockConfirmDialog(
         extraContent =
             linkedPartnerName?.let { partnerName ->
                 @Composable {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = alsoBlockPartner,
-                            onCheckedChange = { alsoBlockPartner = it },
-                            enabled = !isBlocking,
-                            modifier = Modifier.handCursor(enabled = !isBlocking).testTag(BlockDialogTestTags.alsoBlockPartner),
-                        )
-                        Text(
-                            text = "Also block $partnerName",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    PynapliCheckboxRow(
+                        label = "Also block $partnerName",
+                        checked = alsoBlockPartner,
+                        onCheckedChange = { alsoBlockPartner = it },
+                        enabled = !isBlocking,
+                        modifier = Modifier.testTag(BlockDialogTestTags.alsoBlockPartner),
+                    )
                 }
             },
     )

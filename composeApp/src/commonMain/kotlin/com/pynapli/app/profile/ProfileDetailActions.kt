@@ -25,6 +25,7 @@ import com.pynapli.app.design.icons.filled.Favorite
 import com.pynapli.app.design.icons.filled.FavoriteBorder
 import com.pynapli.app.design.icons.filled.PersonAdd
 import com.pynapli.app.design.icons.filled.PhotoLibrary
+import com.pynapli.app.design.rememberPynapliHaptics
 
 @Composable
 internal fun ProfileActions(
@@ -51,6 +52,7 @@ internal fun ProfileActions(
     composerFocusRequester: FocusRequester? = null,
 ) {
     val showComposer = allowGridMessages && composer != null
+    val haptics = rememberPynapliHaptics()
     val showVerify =
         !allowGridMessages && messagingUnavailableReason == VERIFY_TO_MESSAGE_REASON && onVerifyToMessage != null
     Column(
@@ -86,7 +88,11 @@ internal fun ProfileActions(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             OutlinedButton(
-                onClick = onSpark,
+                // UI-6: a firm confirm as the Spark goes out (silent on the web and desktop).
+                onClick = {
+                    haptics.confirm()
+                    onSpark()
+                },
                 enabled = allowFlirts && !isSendingFlirt,
                 modifier = Modifier.weight(1f).handCursor(enabled = allowFlirts && !isSendingFlirt),
             ) {

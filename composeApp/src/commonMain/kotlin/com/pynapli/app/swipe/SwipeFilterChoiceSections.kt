@@ -1,18 +1,14 @@
 package com.pynapli.app.swipe
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RangeSlider
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.pynapli.app.design.handCursor
+import com.pynapli.app.design.PynapliRangeSlider
+import com.pynapli.app.design.PynapliSlider
 import com.pynapli.app.grid.BoundariesFilterSection
 import com.pynapli.app.grid.DiscoveryStyle
 import com.pynapli.app.grid.FilterGroupLabel
@@ -95,27 +91,20 @@ internal fun AgeSection(
     val lo = (minimumAge ?: SwipeFilters.MIN_FILTER_AGE).coerceAtLeast(SwipeFilters.MIN_FILTER_AGE)
     val hi = (maximumAge ?: SwipeFilters.MAX_FILTER_AGE).coerceAtMost(SwipeFilters.MAX_FILTER_AGE)
     val isUnbounded = minimumAge == null && maximumAge == null
-    Column {
-        Text(
-            text = if (isUnbounded) "Any age" else "$lo – $hi",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        RangeSlider(
-            value = lo.toFloat()..hi.toFloat(),
-            onValueChange = { range ->
-                val newLo = range.start.toInt()
-                val newHi = range.endInclusive.toInt()
-                if (newLo == SwipeFilters.MIN_FILTER_AGE && newHi == SwipeFilters.MAX_FILTER_AGE) {
-                    onChange(null, null)
-                } else {
-                    onChange(newLo, newHi)
-                }
-            },
-            valueRange = SwipeFilters.MIN_FILTER_AGE.toFloat()..SwipeFilters.MAX_FILTER_AGE.toFloat(),
-            modifier = Modifier.handCursor(),
-        )
-    }
+    PynapliRangeSlider(
+        value = lo.toFloat()..hi.toFloat(),
+        onValueChange = { range ->
+            val newLo = range.start.toInt()
+            val newHi = range.endInclusive.toInt()
+            if (newLo == SwipeFilters.MIN_FILTER_AGE && newHi == SwipeFilters.MAX_FILTER_AGE) {
+                onChange(null, null)
+            } else {
+                onChange(newLo, newHi)
+            }
+        },
+        valueRange = SwipeFilters.MIN_FILTER_AGE.toFloat()..SwipeFilters.MAX_FILTER_AGE.toFloat(),
+        valueLabel = if (isUnbounded) "Any age" else "$lo – $hi",
+    )
 }
 
 /**
@@ -129,21 +118,14 @@ internal fun DistanceSection(
     onChange: (Int) -> Unit,
 ) {
     val steps = DiscoveryRadiusSteps.METERS
-    Column {
-        Text(
-            text = swipeDistanceLabel(radiusMeters),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Slider(
-            value = DiscoveryRadiusSteps.indexOf(radiusMeters).toFloat(),
-            onValueChange = { value -> onChange(steps[value.roundToInt().coerceIn(0, steps.lastIndex)]) },
-            valueRange = 0f..(steps.size - 1).toFloat(),
-            // Material counts the stops between the two ends.
-            steps = steps.size - 2,
-            modifier = Modifier.handCursor(),
-        )
-    }
+    PynapliSlider(
+        value = DiscoveryRadiusSteps.indexOf(radiusMeters).toFloat(),
+        onValueChange = { value -> onChange(steps[value.roundToInt().coerceIn(0, steps.lastIndex)]) },
+        valueRange = 0f..(steps.size - 1).toFloat(),
+        // Material counts the stops between the two ends.
+        steps = steps.size - 2,
+        valueLabel = swipeDistanceLabel(radiusMeters),
+    )
 }
 
 /** "Within 250 km": the step the server searches for [radiusMeters] (every step is a whole km). */

@@ -11,6 +11,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliSectionTitle
@@ -22,7 +23,11 @@ internal fun SectionTitle(text: String) {
     PynapliSectionTitle(text)
 }
 
-/** A sheet filter chip. Every filter is free (founder decision 2, 2026-11-26), so none carries a lock. */
+/**
+ * A sheet filter chip. Every filter is free (founder decision 2, 2026-11-26), so none carries a lock.
+ * A multi-select toggle (`Role.Checkbox`, selected state for screen readers); silent, because members
+ * tap a dozen of these in a row (UI-6 keeps haptics restrained in the long filter sheets).
+ */
 @Composable
 internal fun SheetToggleChip(
     label: String,
@@ -33,6 +38,8 @@ internal fun SheetToggleChip(
         text = label,
         selected = active,
         onClick = onClick,
+        selectionRole = Role.Checkbox,
+        hapticFeedback = false,
     )
 }
 

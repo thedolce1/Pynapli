@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -23,9 +22,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.closeOnEscape
 import com.pynapli.app.design.handCursor
@@ -34,7 +35,6 @@ import com.pynapli.app.design.icons.filled.Close
 import com.pynapli.app.design.icons.filled.Visibility
 import com.pynapli.app.design.icons.filled.VisibilityOff
 import com.pynapli.app.design.pynapliIconButtonSize
-import com.pynapli.app.design.wideChipHeight
 import com.pynapli.app.security.LocalScreenSecurity
 import com.pynapli.shared.network.dto.MessageDto
 
@@ -121,24 +121,27 @@ internal fun ViewOnceToggle(
 ) {
     val blocksCapture = LocalScreenSecurity.current.blocksCapture
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        FilterChip(
+        // UI-6: a checkbox-role PynapliPill (was a stock FilterChip): gold when armed, a light tick on toggle.
+        PynapliPill(
+            text = "View once",
             selected = checked,
             onClick = { onCheckedChange(!checked) },
             enabled = enabled,
-            shape = PynapliShape.PillShape,
-            label = { Text("View once") },
-            leadingIcon = {
+            selectionRole = Role.Checkbox,
+            leading = {
                 Icon(
                     imageVector = Icons.Filled.Visibility,
                     contentDescription = null,
+                    tint =
+                        when {
+                            !enabled -> PynapliColors.TextTertiary
+                            checked -> PynapliColors.Accent
+                            else -> PynapliColors.TextSecondary
+                        },
                     modifier = Modifier.size(16.dp),
                 )
             },
-            modifier =
-                Modifier
-                    .testTag(ViewOnceTestTags.toggle)
-                    .wideChipHeight()
-                    .handCursor(enabled = enabled),
+            modifier = Modifier.testTag(ViewOnceTestTags.toggle),
         )
         if (checked) {
             Text(

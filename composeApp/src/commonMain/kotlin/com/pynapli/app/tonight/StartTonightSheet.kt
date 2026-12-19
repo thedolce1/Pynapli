@@ -15,13 +15,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,16 +31,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliSectionTitle
 import com.pynapli.app.design.PynapliShape
 import com.pynapli.app.design.PynapliSheetColumn
 import com.pynapli.app.design.PynapliSheetTitle
+import com.pynapli.app.design.PynapliSwitch
 import com.pynapli.app.design.handCursor
-import com.pynapli.app.design.wideChipHeight
 import com.pynapli.shared.network.dto.ProposeTonightSessionRequestDto
 import com.pynapli.shared.network.dto.TONIGHT_PRECISION_CITY
 import com.pynapli.shared.network.dto.TONIGHT_PRECISION_ZONE
@@ -209,7 +208,12 @@ internal fun StartTonightSheetBody(
         SectionLabel("Looking for")
         ChipRow {
             TonightLookingFor.entries.forEach { kind ->
-                SelectableChip(label = kind.label, selected = kind in lookingFor, tag = StartTonightTags.lookingFor(kind.serverValue)) {
+                SelectableChip(
+                    label = kind.label,
+                    selected = kind in lookingFor,
+                    tag = StartTonightTags.lookingFor(kind.serverValue),
+                    role = Role.Checkbox,
+                ) {
                     lookingFor = if (kind in lookingFor) lookingFor - kind else lookingFor + kind
                 }
             }
@@ -250,11 +254,11 @@ internal fun StartTonightSheetBody(
                     modifier = Modifier.testTag(StartTonightTags.VERIFY_LINK).handCursor(),
                 ) { Text("Verify") }
             }
-            Switch(
+            PynapliSwitch(
                 checked = verifiedOnly,
                 onCheckedChange = { verifiedOnly = it },
                 enabled = viewerPhotoVerified,
-                modifier = Modifier.testTag(StartTonightTags.VERIFIED_ONLY).handCursor(enabled = viewerPhotoVerified),
+                modifier = Modifier.testTag(StartTonightTags.VERIFIED_ONLY),
             )
         }
 
@@ -312,7 +316,7 @@ internal fun StartTonightSheetBody(
                 Text("Show on the zone map", color = PynapliColors.TextPrimary, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium)
                 Text("Always approximate — never your exact spot", color = PynapliColors.TextTertiary, style = androidx.compose.material3.MaterialTheme.typography.labelSmall)
             }
-            Switch(checked = mapVisible, onCheckedChange = { mapVisible = it }, modifier = Modifier.testTag(StartTonightTags.MAP_VISIBLE).handCursor())
+            PynapliSwitch(checked = mapVisible, onCheckedChange = { mapVisible = it }, modifier = Modifier.testTag(StartTonightTags.MAP_VISIBLE))
         }
 
         if (mapVisible) {
@@ -374,26 +378,37 @@ private fun SectionLabel(text: String) {
     PynapliSectionTitle(text)
 }
 
+/** A row of chips, grouped for screen readers (`selectableGroup`): "2 of 3" in a one-of row. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ChipRow(content: @Composable FlowRowScope.() -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
+    FlowRow(
+        modifier = Modifier.selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = content,
+    )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * A Start Tonight choice (UI-6: a [PynapliPill], was a stock Material FilterChip). One-of by default
+ * (`Role.RadioButton`); "Looking for" is multi-select (`Role.Checkbox`). Each is tapped once, so the
+ * toggle tick stays on.
+ */
 @Composable
 private fun SelectableChip(
     label: String,
     selected: Boolean,
     tag: String,
+    role: Role = Role.RadioButton,
     onClick: () -> Unit,
 ) {
-    FilterChip(
+    PynapliPill(
+        text = label,
         selected = selected,
         onClick = onClick,
-        label = { Text(label) },
-        colors = FilterChipDefaults.filterChipColors(),
-        modifier = Modifier.testTag(tag).wideChipHeight().handCursor(),
+        selectionRole = role,
+        modifier = Modifier.testTag(tag),
     )
 }
 

@@ -4,8 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,17 +11,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliColors
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliSectionIntro
 import com.pynapli.app.design.PynapliSectionTitle
-import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.Lock
-import com.pynapli.app.design.wideChipHeight
 
 @Composable
 internal fun SectionIntro(text: String) {
@@ -98,6 +93,11 @@ internal fun SubsectionHeader(
  *
  * When locked, this filter is sent in `SwipeDeckRequestDto.dealbreakers` and the
  * server treats it as a hard gate (skips it from B3 relaxation).
+ *
+ * UI-6: a [PynapliPill] checkbox-role toggle (was a Material FilterChip). Locked is the gold pill
+ * with a gold lock icon, so it reads as a hard gate at a glance; ineligible is the disabled pill
+ * (hairline edge, tertiary label, no taps, arrow cursor). Locking ticks even in this long sheet: it
+ * is a deliberate commitment, not one chip in a run of filter taps.
  */
 @Composable
 private fun DealbreakerLockChip(
@@ -106,11 +106,13 @@ private fun DealbreakerLockChip(
     locked: Boolean,
     onClick: () -> Unit,
 ) {
-    FilterChip(
+    PynapliPill(
+        text = if (locked) "Locked" else "Lock",
         selected = locked,
         onClick = onClick,
         enabled = eligible,
-        leadingIcon =
+        selectionRole = Role.Checkbox,
+        leading =
             if (locked) {
                 {
                     Icon(
@@ -123,25 +125,7 @@ private fun DealbreakerLockChip(
             } else {
                 null
             },
-        label = {
-            Text(
-                text = if (locked) "Locked" else "Lock",
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (locked) FontWeight.SemiBold else FontWeight.Normal,
-            )
-        },
-        colors =
-            FilterChipDefaults.filterChipColors(
-                // Locked = a hard dealbreaker gate; surface it with the premium gold accent
-                // (a tinted fill + gold label/icon) so it's unmistakable at a glance vs the
-                // plain outlined "Lock" affordance. Design north-star: gold = highlight accent.
-                selectedContainerColor = PynapliColors.Accent.copy(alpha = 0.20f),
-                selectedLabelColor = PynapliColors.Accent,
-                selectedLeadingIconColor = PynapliColors.Accent,
-            ),
-        modifier = Modifier.testTag(SwipeFilterTags.dealbreakerTag(dealbreakerKey)).wideChipHeight().handCursor(enabled = eligible),
+        modifier = Modifier.testTag(SwipeFilterTags.dealbreakerTag(dealbreakerKey)),
     )
 }
 
@@ -160,10 +144,13 @@ internal fun SwipeSheetChip(
     active: Boolean,
     onClick: () -> Unit,
 ) {
+    // A multi-select toggle, silent like the Grid sheet's chips (UI-6: haptics restrained in long sheets).
     PynapliPill(
         text = label,
         selected = active,
         onClick = onClick,
+        selectionRole = Role.Checkbox,
+        hapticFeedback = false,
     )
 }
 
