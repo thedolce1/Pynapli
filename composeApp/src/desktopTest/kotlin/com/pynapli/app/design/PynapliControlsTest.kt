@@ -356,6 +356,7 @@ class PynapliControlsTest {
             assertEquals(listOf("press"), haptics.events)
         }
 
+    @OptIn(ExperimentalTestApi::class)
     private fun ComposeUiTest.setControls(
         haptics: PynapliHaptics = RecordingHaptics(),
         content: @Composable () -> Unit,
