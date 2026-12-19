@@ -13,7 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  *
- * Vendored from androidx.compose.material:material-icons-extended (1.7.3); only the package changed.
+ * The Material "error" glyph (Filled.Error in androidx.compose.material:material-icons-extended 1.7.3),
+ * written out here in the vendored icons' builder form; the path data was entered by hand for UI-5, so
+ * check it against the upstream file when next re-vendoring.
  */
 
 @file:Suppress("ktlint:standard:backing-property-naming")

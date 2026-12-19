@@ -63,8 +63,10 @@ object PynapliColors {
     val ControlTrack = Color(0xFF44344F)
 
     // Control outlines for the M3 outline roles (UI-1a review). Border/BorderSoft are hairlines and too faint
-    // (1.1-1.4:1) to draw a component's edge. Outline: text-field borders, unchecked checkbox/switch and
-    // the PynapliButton Secondary border (UI-3), 3.5:1 on bg and 3.2:1 on SurfaceRaised (WCAG 1.4.11).
+    // (1.1-1.4:1) to draw a component's edge. Outline: stock text-field borders, the hovered PynapliTextField
+    // border, unchecked checkbox/switch and the PynapliButton Secondary border (UI-3), 3.5:1 on bg and 3.2:1
+    // on SurfaceRaised (WCAG 1.4.11). PynapliTextField's idle edge is BorderSoft on purpose (UI-5, a quiet
+    // filled field identified by its label and fill; DESIGN_SPEC "Text fields" records the measured ratios).
     // OutlineSubtle (the outlineVariant role): stock Material OutlinedButton (until migrated to
     // PynapliButton) and FilterChip borders and the auth 'or' rules, 2.3:1 on bg, close to the 2.1:1
     // the old baseline outlineVariant gave.
