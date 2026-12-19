@@ -40,6 +40,24 @@ private class AndroidViewHaptics(
         view.postDelayed({ view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS) }, MATCH_SECOND_PULSE_DELAY_MS)
     }
 
+    override fun toggle(on: Boolean) {
+        view.performHapticFeedback(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                if (on) HapticFeedbackConstants.TOGGLE_ON else HapticFeedbackConstants.TOGGLE_OFF
+            } else {
+                HapticFeedbackConstants.CLOCK_TICK
+            },
+        )
+    }
+
+    override fun press() {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+
+    override fun confirm() {
+        view.performHapticFeedback(confirmConstant())
+    }
+
     private fun confirmConstant(): Int =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             HapticFeedbackConstants.CONFIRM
