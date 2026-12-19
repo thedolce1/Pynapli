@@ -430,9 +430,11 @@ Assert-TextPresent $taxonomyXml "Orientation" "Edit taxonomy"
 # In on-screen order (Intents, Lifestyle, Logistics): the helper only scrolls down.
 Scroll-And-Tap-Exact "Events"
 Scroll-And-Tap-Exact "ENM"
+# Boundaries sits between Lifestyle and Logistics; assert it while scrolling past, since taller
+# type (Manrope, UI-2) can push its header above the viewport by the time Hosts is tapped.
+Scroll-Until-Text @("Boundaries") | Out-Null
 Scroll-And-Tap-Exact "Hosts"
 $tagsXml = Capture-Stage "editTags" "03_edit_tags"
-Assert-TextPresent $tagsXml "Boundaries" "Edit tags"
 Assert-TextPresent $tagsXml "Logistics" "Edit tags"
 
 # Save and confirm the editor closes back to the hub with success feedback. The

@@ -3,6 +3,8 @@ package com.pynapli.app.store
 import com.pynapli.app.profilelink.ProfileLinkUi
 import com.pynapli.app.profilelink.ProfileLinksUiState
 import com.pynapli.shared.network.dto.EntitlementSource
+import com.pynapli.shared.network.dto.OwnSubscriptionDto
+import com.pynapli.shared.network.dto.OwnSubscriptionState
 import com.pynapli.shared.network.dto.SubscriptionEntitlementDto
 import com.pynapli.shared.network.dto.SubscriptionTier
 import kotlin.test.Test
@@ -135,13 +137,74 @@ class StorePartnerBenefitCopyTest {
     }
 
     @Test
-    fun aPromoPlanNeverClaimsToCoverThePartner() {
-        val copy = storePartnerBenefitCopy(promoSelect, linkedToSam)
-
-        assertEquals(ONE_SUBSCRIPTION_HEADLINE, copy.headline)
-        assertEquals("Choose Social or Select and Sam gets the same plan at no extra cost while you're linked.", copy.supporting)
+    fun aPromoPlanNeverClaimsToCoverThePartnerNorPromisesAChoice() {
+        // SUB-0 (UX-1): a promo/admin member has nothing to choose or link here.
+        listOf(promoSelect, promoSelect.copy(source = EntitlementSource.ADMIN)).forEach { grant ->
+            listOf(linkedToSam, StorePartnerLink.None, StorePartnerLink.Unknown).forEach { link ->
+                val copy = storePartnerBenefitCopy(grant, link)
+                assertEquals(INCLUDED_PLAN_HEADLINE, copy.headline)
+                assertEquals(INCLUDED_PLAN_SUPPORTING, copy.supporting)
+                assertNull(copy.secondary)
+            }
+        }
         assertEquals("Covers your account only", currentPlanCoverageLine(promoSelect, linkedToSam))
         assertEquals("Core discovery and safety included", currentPlanCoverageLine(free, linkedToSam))
+    }
+
+    @Test
+    fun aPromoPlanExplainsWhereItComesFromWithItsEndDate() {
+        assertEquals(listOf("Your plan is included with your account."), currentPlanNotes(promoSelect, ownSubscription = null, subscriptionPurchasePending = false))
+        val withEnd = currentPlanNotes(promoSelect.copy(endsAt = "2026-12-12T12:00:00Z"), ownSubscription = null, subscriptionPurchasePending = false)
+        assertEquals(1, withEnd.size)
+        assertTrue(withEnd.single().startsWith("Your plan is included with your account until Dec "))
+        assertEquals(
+            listOf("Your plan is included with your account.", INCLUDED_PLAN_OWN_SUBSCRIPTION_LINE),
+            currentPlanNotes(promoSelect, OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.ACTIVE), subscriptionPurchasePending = false),
+        )
+    }
+
+    @Test
+    fun anOwnPlanThatIsNotRunningYetPromisesNoChoice() {
+        val copy = storePartnerBenefitCopy(free, linkedToSam, ownPlanNotActiveYet = true)
+
+        assertEquals(ONE_SUBSCRIPTION_HEADLINE, copy.headline)
+        assertEquals(OWN_PLAN_NOT_ACTIVE_SUPPORTING, copy.supporting)
+        assertTrue("Choose" !in copy.supporting)
+    }
+
+    @Test
+    fun currentPlanNotesNameThePaymentProblemThePartnerPlanAndAPendingCheckout() {
+        val held = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.PAYMENT_ISSUE)
+        val paused = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.PENDING)
+        val active = OwnSubscriptionDto(SubscriptionTier.SOCIAL, OwnSubscriptionState.ACTIVE)
+
+        assertEquals(listOf(PAYMENT_ISSUE_LINE), currentPlanNotes(free, held, subscriptionPurchasePending = false))
+        assertEquals(listOf(OWN_SUBSCRIPTION_PENDING_LINE), currentPlanNotes(free, paused, subscriptionPurchasePending = true))
+        assertEquals(listOf(PARTNER_MANAGES_PLAN_LINE), currentPlanNotes(coveredByPartner, null, subscriptionPurchasePending = false))
+        assertEquals(listOf(PARTNER_COVERS_OWN_SUBSCRIPTION_LINE), currentPlanNotes(coveredByPartner, active, subscriptionPurchasePending = false))
+        assertEquals(listOf(PURCHASE_CONFIRMING_LINE), currentPlanNotes(free, null, subscriptionPurchasePending = true))
+        assertEquals(emptyList(), currentPlanNotes(ownSelect, active.copy(tier = SubscriptionTier.SELECT), subscriptionPurchasePending = false))
+        assertEquals(emptyList(), currentPlanNotes(free, null, subscriptionPurchasePending = false))
+    }
+
+    @Test
+    fun aPaymentProblemSaysThePlanEndsUnlessFixedNotThatItRenews() {
+        val endsAt = "2026-12-15T12:00:00Z"
+        val date = endsAt.storeDateLabel()
+        val ownWithDate = ownSelect.copy(endsAt = endsAt)
+        val held = OwnSubscriptionDto(SubscriptionTier.SELECT, OwnSubscriptionState.PAYMENT_ISSUE)
+        val active = OwnSubscriptionDto(SubscriptionTier.SELECT, OwnSubscriptionState.ACTIVE)
+
+        assertEquals("Ends $date unless your payment is fixed", currentPlanRenewalLine(ownWithDate, held))
+        assertEquals("Renews $date unless cancelled", currentPlanRenewalLine(ownWithDate, active))
+        assertEquals("Renews $date unless cancelled", currentPlanRenewalLine(ownWithDate, null))
+        // A partner-covered member's own held subscription doesn't change when the partner's plan renews.
+        assertEquals(
+            "Through your partner's plan · renews $date",
+            currentPlanRenewalLine(coveredByPartner.copy(endsAt = endsAt), held),
+        )
+        assertNull(currentPlanRenewalLine(promoSelect.copy(endsAt = endsAt), null))
+        assertNull(currentPlanRenewalLine(ownSelect.copy(endsAt = null), held))
     }
 
     @Test

@@ -322,6 +322,114 @@ class SubscriptionRepositoryIntegrationTest {
         }
 
     @Test
+    fun suspendedPlansFollowTheStaleCadenceAndNeverStarveARenewal() =
+        runBlocking {
+            // SUB-0: on hold / paused plans are stored 'pending' with an expiry in the past. More of them
+            // than the batch size must not crowd out an active plan inside the renewal lookahead, and a
+            // freshly verified one is not due again until it goes stale.
+            val now = Instant.parse("2026-05-06T12:00:00Z")
+            val repository = JdbcSubscriptionRepository(dataSource)
+            val suspendedStates =
+                listOf(
+                    "SUBSCRIPTION_STATE_ON_HOLD",
+                    "SUBSCRIPTION_STATE_PAUSED",
+                    "SUBSCRIPTION_STATE_ON_HOLD",
+                    "SUBSCRIPTION_STATE_PAUSED",
+                )
+            suspendedStates.forEachIndexed { index, state ->
+                val user = uuid(510 + index)
+                dataSource.insertUser(user)
+                repository.upsertVerifiedPlayStoreSubscriptionPurchase(
+                    userId = user,
+                    productId = "pynapli_social_monthly",
+                    purchaseToken = "play-store-token-suspended-$index",
+                    orderId = "GPA.51$index",
+                    tier = SubscriptionTier.SOCIAL,
+                    status = "pending",
+                    externalStatus = state,
+                    acknowledgementState = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+                    acknowledgedAt = now.minusSeconds(86_400),
+                    currentPeriodStart = now.minusSeconds(40L * 86_400),
+                    currentPeriodEnd = now.minusSeconds(86_400),
+                    // Verified long ago: stale, so they are due, but they must rank after the renewal.
+                    verifiedAt = now.minusSeconds(86_400),
+                )
+            }
+            val activeUser = uuid(520)
+            dataSource.insertUser(activeUser)
+            repository.upsertVerifiedPlayStoreSubscriptionPurchase(
+                userId = activeUser,
+                productId = "pynapli_select_monthly",
+                purchaseToken = "play-store-token-renewing",
+                orderId = "GPA.520",
+                tier = SubscriptionTier.SELECT,
+                status = "active",
+                externalStatus = "SUBSCRIPTION_STATE_ACTIVE",
+                acknowledgementState = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+                acknowledgedAt = now,
+                currentPeriodStart = now.minusSeconds(29L * 86_400),
+                currentPeriodEnd = now.plusSeconds(3_600),
+                // Verified just now: due only because it renews inside the lookahead.
+                verifiedAt = now,
+            )
+
+            val firstBatch =
+                repository.listPlayStoreSubscriptionsDueForVerification(
+                    staleBefore = now.minusSeconds(3_600),
+                    renewalWindowEnd = now.plusSeconds(2L * 3_600),
+                    limit = 3,
+                )
+            assertEquals(3, firstBatch.size)
+            assertEquals("play-store-token-renewing", firstBatch.first().purchaseToken)
+
+            // Once re-verified (still suspended), they are not due again until they go stale.
+            suspendedStates.forEachIndexed { index, state ->
+                repository.upsertVerifiedPlayStoreSubscriptionPurchase(
+                    userId = uuid(510 + index),
+                    productId = "pynapli_social_monthly",
+                    purchaseToken = "play-store-token-suspended-$index",
+                    orderId = "GPA.51$index",
+                    tier = SubscriptionTier.SOCIAL,
+                    status = "pending",
+                    externalStatus = state,
+                    acknowledgementState = "ACKNOWLEDGEMENT_STATE_ACKNOWLEDGED",
+                    acknowledgedAt = now.minusSeconds(86_400),
+                    currentPeriodStart = now.minusSeconds(40L * 86_400),
+                    currentPeriodEnd = now.minusSeconds(86_400),
+                    verifiedAt = now,
+                )
+            }
+            val nextTick =
+                repository.listPlayStoreSubscriptionsDueForVerification(
+                    staleBefore = now.minusSeconds(3_600),
+                    renewalWindowEnd = now.plusSeconds(2L * 3_600),
+                    limit = 10,
+                )
+            assertEquals(listOf("play-store-token-renewing"), nextTick.map { it.purchaseToken })
+
+            // An unverified claim (parked while Google was unavailable) is still due every tick, first.
+            val claimant = uuid(521)
+            dataSource.insertUser(claimant)
+            repository.upsertPendingPlayStoreSubscriptionPurchase(
+                userId = claimant,
+                productId = "pynapli_social_monthly",
+                purchaseToken = "play-store-token-unverified",
+                tier = SubscriptionTier.SOCIAL,
+                now = now,
+            )
+            val withClaim =
+                repository.listPlayStoreSubscriptionsDueForVerification(
+                    staleBefore = now.minusSeconds(3_600),
+                    renewalWindowEnd = now.plusSeconds(2L * 3_600),
+                    limit = 10,
+                )
+            assertEquals(
+                listOf("play-store-token-unverified", "play-store-token-renewing"),
+                withClaim.map { it.purchaseToken },
+            )
+        }
+
+    @Test
     fun anUnverifiedResubmissionNeverRelabelsAVerifiedActivePurchase() =
         runBlocking {
             // SEC-4 (#17): a Social subscriber resubmits their token as Select while Google is

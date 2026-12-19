@@ -387,6 +387,11 @@ Product copy (in app since 2026-11-18; `store/StorePartnerBenefitCopy.kt`):
 - The partner's display name is used only when it is on the client already (the profile-links
   summary) and is 20 characters or fewer; otherwise the copy is generic.
 - The Travel mode and advanced-filter paywall banners carry one quiet secondary line about it.
+- SUB-0: a promo/admin plan reads "Your plan is included with your account" / "It covers your
+  account only." (no Choose or Link promise), and the current-plan card adds "Your plan is included
+  with your account [until <date>]." A member whose own subscription isn't running yet (on hold,
+  paused, pending, or a checkout being confirmed) gets "Once your subscription is active, it covers a
+  linked partner at no extra cost."
 
 Avoid:
 
