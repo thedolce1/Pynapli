@@ -113,13 +113,13 @@ object PynapliDialogTokens {
 }
 
 /**
- * `PynapliMenu` tokens (design/PynapliMenu.kt, docs/DESIGN_SPEC.md "Menus"). The menu draws flat
- * on a raised surface with a hairline border, like the sheets and dialogs, instead of a Material
- * tonal tint and shadow.
+ * `PynapliMenu` tokens (design/PynapliMenu.kt, docs/DESIGN_SPEC.md "Menus"). The menu sits on a
+ * raised surface with a hairline border, like the sheets and dialogs, instead of a Material tonal
+ * tint; the shadow stays at the light Material default.
  */
 object PynapliMenuTokens {
     val BorderWidth = 1.dp
-    val ShadowElevation = 6.dp
+    val ShadowElevation = 3.dp // the Material menu default; a hairline border does the lifting, not a heavy shadow
     val MinWidth = 180.dp
     val IconSize = 20.dp
 }

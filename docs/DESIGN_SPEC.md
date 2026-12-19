@@ -99,8 +99,9 @@ Rules:
 
 ## Sheets and modals
 
-Every modal goes through `design/PynapliSheet.kt` (`PynapliBottomSheet` / `PynapliSheetScaffold`).
-Never hand-roll a `ModalBottomSheet`. On Medium+ windows the same sheet presents per
+Every modal sheet goes through `design/PynapliSheet.kt` (`PynapliBottomSheet` / `PynapliSheetScaffold`).
+Never hand-roll a `ModalBottomSheet`. A short confirm or a small focused form is a dialog instead
+(`PynapliDialog` / `PynapliConfirmDialog`, see "Dialogs" below); never a raw Material `AlertDialog`. On Medium+ windows the same sheet presents per
 `PynapliWideSheetPresentation`: a centered dialog by default, a right-anchored side panel for the
 profile peek.
 
@@ -149,7 +150,7 @@ are `PynapliPill`; the provider sign-in buttons are `PynapliSocialButton` (below
   border, is 5.15:1 and was not needed. A filled red reads as unmistakably final, which is the job.
 - **Sizes** (`PynapliButtonTokens`): Large is 48dp tall (the height of `PynapliSocialButton`) with
   20dp side padding, for full-width and stand-alone calls to action. Compact is 36dp tall with 14dp
-  side padding, for rows, dialogs and floating cards. Both are minimum heights with 8dp vertical
+  side padding, for rows and floating cards (a dialog's stacked actions are Large, full width). Both are minimum heights with 8dp vertical
   padding, so a wrapped or large-font label grows the pill instead of clipping on its curved edge. Compact still reserves the 48dp touch target
   (`minimumInteractiveComponentSize`), so a 36dp button is never a 36dp target.
 - **Loading** (`isLoading`): a 20dp spinner with a 2dp stroke takes the label's place in a short
@@ -169,6 +170,91 @@ are `PynapliPill`; the provider sign-in buttons are `PynapliSocialButton` (below
   `TextButton`, `OutlinedButton`, `FilledTonalButton` and `ElevatedButton` calls outside `design/`
   (total, then each file with a per-kind count). It never changes the exit code until UI-32 makes it
   a failure.
+
+## Dialogs
+
+`design/PynapliDialog.kt` is the one dialog shell and `design/PynapliConfirmDialog.kt` the one
+confirm (slice UI-4, SYS-4). Feature code never calls Material `AlertDialog`; UI-4 migrated every
+call site, and `check-compose-tokens.ps1` lists any that come back (warn-only until UI-32).
+
+- **Shell** (`PynapliDialog(onDismiss, modifier, title, body, icon, iconTint, dismissible, scrollable, actions, content)`):
+  a Material `Dialog` holding a `SurfaceRaised` card, `PynapliShape.DialogShape` (16dp, the sheet
+  radius, not Material's 28dp), a 1dp `Border`, 280 to 400dp wide (`PynapliDialogTokens`), 24dp
+  padding. Top to bottom: optional 28dp icon, title (`titleMedium` semibold `TextPrimary`, a
+  heading for screen readers), body (`bodyMedium` `TextSecondary`), the content slot (bare `Text`
+  inherits the body style), then the actions. Title and actions stay put; body and content scroll
+  together when they don't fit, so content must not scroll vertically itself.
+- **Actions stack full width**, the Tinder/iOS action-sheet order: the one action on top (Primary,
+  or Destructive), then an optional Text-style alternative, then Cancel in the Dismissive style at
+  the bottom, all `PynapliButtonSize.Large`. Never two gold actions in one dialog, never a gold
+  Cancel.
+- **Confirm** (`PynapliConfirmDialog(title, body, confirmLabel, onConfirm, onDismiss, destructive, isBusy, cancelLabel, secondaryLabel, onSecondary, extraContent)`):
+  `destructive` makes the confirm the Destructive button (`TextInverse` on `Danger`, 6.10:1, see
+  "Buttons"); `secondaryLabel` adds the middle action ("Unmatch and report"); `extraContent` sits
+  under the body (Block's "Also block {partner}" tick).
+- **Busy** (`isBusy`, or `dismissible = false` on the shell): the confirm shows its loading spinner
+  and ignores clicks (no double confirm), the other actions are disabled, and back, Esc and an
+  outside tap do nothing until the request ends.
+- **Dismiss**: back (Android), Esc (web, desktop) and a tap outside call `onDismiss` when not busy.
+  Esc reaches the dialog both from a focused control inside it and with nothing focused; no
+  `closeOnEscape` is needed on a dialog.
+- **Focus**: on Medium+ windows a confirm dialog opens with keyboard focus on the confirm, so Enter
+  confirms; a destructive one starts on Cancel, so a stray Enter never blocks or deletes. Phones
+  never move focus. Every action is reachable with Tab.
+- **Copy**: a dialog never promises server behaviour the server doesn't guarantee (the log-out body
+  stays "Your account stays active.").
+
+## Menus
+
+`design/PynapliMenu.kt` (UI-4, MSG-14): `PynapliMenu(expanded, onDismissRequest, modifier, offset, content)`
+is a Material `DropdownMenu` drawn from tokens, a flat `SurfaceRaised` card with `CardShape`
+corners, a 1dp `BorderSoft` border, no tonal tint and a light shadow, at least 180dp wide.
+`PynapliMenuItem(text, onClick, modifier, leadingIcon, destructive, enabled)` is one row: label in
+`bodyMedium` `TextPrimary`, an optional 20dp leading icon in `TextSecondary`, `TextTertiary` when
+disabled, the hand cursor built in.
+
+- **Destructive items** (Delete message, Block) draw label and icon in `Danger` (5.3:1 on
+  `SurfaceRaised`). Keep it for irreversible actions so red keeps its meaning; Report, Unmatch and
+  Leave chat stay neutral and confirm in a dialog.
+- How a menu opens stays the caller's: a tap on an overflow button, a long-press on a message, a
+  secondary (right) click on web and desktop, or the accessibility custom action. All of them just
+  set `expanded`, so none of those paths changes when a menu is restyled.
+- Used by the message long-press menu, the conversation overflow, the profile overflow and the
+  venue row menu. Feature code never calls `DropdownMenu` / `DropdownMenuItem` directly.
+
+## Toast
+
+`design/PynapliToast.kt` (UI-4) is the app's one toast; there is no Material `SnackbarHost`.
+
+- **Model and channel**: `PynapliToastEvent(message, actionLabel, onAction, durationMillis)` and
+  `PynapliToastBus`, a `SharedFlow` of one-off events (`show(...)` never suspends; up to 8 queue
+  behind the one on screen). One bus lives in `PynapliCommonGraph.toastBus` and reaches the shell as
+  `PynapliAppGraph.toastBus`; a state holder that wants to toast takes it in its constructor there
+  (manual DI). Like every SharedFlow event, a toast sent while no host is collecting (signed out,
+  the onboarding stepper) is dropped.
+- **Host**: `PynapliApp` composes one `PynapliToastHost`, after the shell and the in-tree overlays
+  (Tonight, Psync), so a toast shows over them; sheets and dialogs are their own windows and stay
+  above it. On phones it sits 12dp above the measured bottom bar (navigation-bar inset included); on
+  wide windows 12dp above the system bars.
+- **Look**: a `SurfaceRaised` card with `CardShape` and a 1dp `Border`, at most 480dp wide, message in
+  `bodyMedium` `TextPrimary`, an optional action as a Compact Text-style `PynapliButton`.
+- **Timing**: one at a time, 4 s, or 7 s when it has an action; the action fires once and takes the
+  toast down.
+- **Motion**: slides up 24dp and fades in (`PynapliMotion` STANDARD), slides and fades out (FAST);
+  under reduced motion it appears and leaves in place.
+- **Accessibility**: a polite live region, so a screen reader announces it without losing its place.
+- **When**: a passing confirmation that can leave on its own ("Saved", "Link copied"). Anything the
+  member must read or act on stays inline as a message band. UI-4 adds the system only; features
+  move onto it in their own slices.
+
+## Message band
+
+`design/PynapliMessageBand.kt` (UI-4, promoted from the Profile hub's `ProfileHubMessageBand`, which
+now calls it): `PynapliMessageBand(message, isError, onDismiss, modifier)`, a full-width `CardShape`
+band under the thing that produced the result. Error is `DangerContainer` with a `Danger` border,
+success is `SuccessContainer` with `SuccessBorder`; text is `bodyMedium` `TextPrimary`. A tap
+anywhere dismisses it (announced as "Dismiss"). Use it for results that must stay until read; use a
+toast for ones that can leave on their own.
 
 ## Sign-in provider buttons
 
@@ -250,7 +336,8 @@ with `animateItem` on a hide's backfill and a filter answer, and jump in place u
   content descriptions for meaningful icons.
 - WCAG AA contrast. Text must not overflow buttons, cards, rows, sheets or headers at supported font
   sizes; dynamic text size must not cause overlap.
-- Destructive actions require confirmation (`design/PynapliConfirmDialog.kt`). Important actions get
+- Destructive actions require confirmation (`design/PynapliConfirmDialog.kt`, the Destructive
+  confirm on top, Cancel below). Important actions get
   haptic feedback where the platform supports it.
 - Background refresh never moves cards or jumps the user to the top: a quiet Grid refresh updates
   presence in place and holds new people behind a "New people nearby" pill (no number). Applying a new order (the
@@ -280,7 +367,8 @@ with `animateItem` on a hide's backfill and a filter answer, and jump in place u
 - [x] Activity rows support gating.
 - [x] Message bubbles support consent-tap media reveal (`POST /v1/messages/{id}/reveal`) and view-once photos (MC-VO: a compact tile, never sized from the photo; the full-screen secure `PynapliSheet` viewer with a 10-second countdown opens through `POST /v1/messages/{id}/view-once/open`).
 - [x] Avatar opens the profile hub; unified header system (`PynapliScreenHeader.kt`).
-- [x] Every modal goes through `PynapliSheet.kt`.
+- [x] Every modal goes through `PynapliSheet.kt`; every dialog through `PynapliDialog` / `PynapliConfirmDialog`, every popup menu through `PynapliMenu` (UI-4).
+- [x] One app-wide toast (`PynapliToast.kt`) and one inline message band (`PynapliMessageBand.kt`) (UI-4).
 - [ ] Partial: per-tab state is retained in state holders; full navigation regression coverage is
   missing.
 - [ ] Partial: deep-link commands are held in `AppDeepLinkStateHolder` until consumed, so they

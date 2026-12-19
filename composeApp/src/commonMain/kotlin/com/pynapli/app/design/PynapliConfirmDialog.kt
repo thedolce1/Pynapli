@@ -49,7 +49,12 @@ fun PynapliConfirmDialog(
         title = title,
         body = body,
         dismissible = !isBusy,
-        content = extraContent?.let { extra -> { extra() } },
+        content =
+            if (extraContent != null) {
+                { extraContent() }
+            } else {
+                null
+            },
         actions = {
             PynapliButton(
                 text = confirmLabel,

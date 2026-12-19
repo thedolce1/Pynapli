@@ -26,6 +26,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -50,7 +55,8 @@ import androidx.compose.ui.window.DialogProperties
  * vertical scrolling has no height to measure against); pass [scrollable] = false if it must.
  *
  * Back on Android, and Esc on a keyboard (web, desktop), call [onDismiss] through the [Dialog]'s own
- * back handling, exactly as the stock AlertDialog did, as does a tap outside the card. While
+ * back handling, exactly as the stock AlertDialog did, as does a tap outside the card; Esc from a
+ * focused control inside the card is answered by the card itself (no `closeOnEscape` needed). While
  * [dismissible] is false (a request is in flight) all three are ignored, so a busy dialog can't be
  * closed under its own spinner; the caller's Cancel is disabled for the same reason.
  *
@@ -82,7 +88,16 @@ fun PynapliDialog(
             color = PynapliColors.SurfaceRaised,
             contentColor = PynapliColors.TextPrimary,
             border = BorderStroke(PynapliDialogTokens.BorderWidth, PynapliColors.Border),
-            modifier = modifier.widthIn(min = PynapliDialogTokens.MinWidth, max = PynapliDialogTokens.MaxWidth),
+            modifier =
+                modifier
+                    // Esc from anything focused inside the card (a field, a focused action) is answered
+                    // here, behind the same busy gate, and consumed so it can't also arrive as "back".
+                    // With nothing focused, the Dialog's own back handling answers Esc.
+                    .onKeyEvent { event ->
+                        if (event.key != Key.Escape) return@onKeyEvent false
+                        if (event.type == KeyEventType.KeyDown && currentDismissible) currentOnDismiss()
+                        true
+                    }.widthIn(min = PynapliDialogTokens.MinWidth, max = PynapliDialogTokens.MaxWidth),
         ) {
             Column(modifier = Modifier.padding(PynapliDialogTokens.Padding)) {
                 if (icon != null) {
