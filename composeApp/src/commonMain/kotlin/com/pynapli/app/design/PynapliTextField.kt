@@ -67,8 +67,8 @@ internal const val PYNAPLI_TEXT_FIELD_DEFAULT_ERROR = "Invalid input"
  * what SYS-9 / PROF-12 found.
  *
  * Top to bottom: the [label] (`labelMedium`, [PynapliColors.TextSecondary]) **above** the field; a filled
- * [PynapliShape.CardShape] box at least 48dp tall with a 1dp border ([PynapliColors.BorderSoft] idle,
- * [PynapliColors.Outline] hovered, [PynapliColors.Accent] focused, [PynapliColors.Danger] in error);
+ * [PynapliShape.CardShape] box at least 48dp tall with a 1dp border ([PynapliColors.Outline] idle, 3.2-3.5:1,
+ * [PynapliColors.TextTertiary] hovered, [PynapliColors.Accent] focused, [PynapliColors.Danger] in error);
  * then one supporting row with the [supportingText] (or the error, with an error icon so it is never
  * colour alone) and the [counter] right-aligned, both `bodySmall`. Text is `bodyLarge`
  * [PynapliColors.TextPrimary], the [placeholder] [PynapliColors.TextTertiary], the cursor and the
@@ -360,8 +360,8 @@ private fun pynapliTextFieldColors(
                 when {
                     isError -> PynapliColors.Danger
                     focused -> PynapliColors.Accent
-                    hovered -> PynapliColors.Outline
-                    else -> PynapliColors.BorderSoft
+                    hovered -> PynapliColors.TextTertiary
+                    else -> PynapliColors.Outline
                 },
             label = PynapliColors.TextSecondary,
             text = PynapliColors.TextPrimary,

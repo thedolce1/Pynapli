@@ -268,17 +268,16 @@ never calls Material `OutlinedTextField` / `TextField`.
 - **Look** (`PynapliTextFieldTokens`): the label sits **above** the field in `labelMedium`
   `TextSecondary` (never a floating label). The field is a filled `CardShape` box at least 48dp tall,
   `SurfaceRaised` on the background, sheets and Surface cards and `Black` inside a `PynapliDialog`
-  (whose card is already `SurfaceRaised`). Its 1dp border is `BorderSoft` idle, `Outline` hovered,
+  (whose card is already `SurfaceRaised`). Its 1dp border is `Outline` idle, `TextTertiary` hovered,
   `Accent` focused and `Danger` in error; error wins over focus. Text is `bodyLarge` `TextPrimary`,
   the placeholder `TextTertiary`, the cursor `Accent`, the selection an accent tint
   (`SELECTION_ALPHA`, the only alpha a field uses).
-- **Idle edge (UI-5 decision, measured):** the idle `BorderSoft` edge is a deliberately quiet,
-  filled-field look, and it is below the WCAG 1.4.11 3:1 that the `Outline` token was introduced for:
-  `BorderSoft` is 1.13:1 on bg, 1.09:1 on Surface and 1.03:1 against the field's own SurfaceRaised
-  fill, and the fill itself is 1.09:1 on bg, 1.05:1 on Surface (the Black well in a dialog: 1.09:1).
-  The field is identified by its label above and the fill; hover (`Outline`, 3.2-3.5:1), focus
-  (`Accent`, 9.5:1+) and error (`Danger`, 5.3:1+) all clear 3:1. If testers miss fields, switching the
-  idle border to `Outline` is a one-token change in `pynapliTextFieldColors`.
+- **Idle edge (UI-5 decision, measured):** the fill alone barely separates a field from what's behind
+  it (SurfaceRaised is 1.09:1 on bg, 1.05:1 on Surface; the Black well in a dialog 1.09:1) and
+  `BorderSoft` would add almost nothing (1.03-1.13:1), so the idle edge is `Outline` (3.5:1 on bg,
+  3.2:1 on SurfaceRaised), meeting WCAG 1.4.11's 3:1 for the boundary that identifies the control.
+  Hover brightens it to `TextTertiary` (4.7-5.1:1), focus is `Accent` (9.5:1+) and error `Danger`
+  (5.3:1+). A disabled field keeps the quiet `BorderSoft` edge (inactive controls are exempt).
 - **Under the field:** one `bodySmall` row. The supporting text is `TextSecondary`; in error the
   error text (or the supporting text) is `Danger` with a small error icon in front, so an error is
   never colour alone. A caller-formatted `counter` ("12/30") sits right-aligned and turns `Danger`
