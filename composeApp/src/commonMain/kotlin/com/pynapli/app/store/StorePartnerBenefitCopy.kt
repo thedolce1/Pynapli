@@ -45,6 +45,9 @@ internal fun storePartnerBenefitCopy(
     entitlement: SubscriptionEntitlementDto?,
     partnerLink: StorePartnerLink,
     includedAllowancePending: Boolean = false,
+    // SUB-0: the viewer has their own subscription that isn't running yet (on hold, paused, pending,
+    // or a checkout still being confirmed): no "Choose" promise, nothing to choose.
+    ownPlanNotActiveYet: Boolean = false,
 ): StorePartnerBenefitCopy {
     val linked = partnerLink as? StorePartnerLink.Linked
     val name = linked?.let { partnerCopyName(it.partnerDisplayName) }
@@ -88,6 +91,20 @@ internal fun storePartnerBenefitCopy(
                 secondary = if (includedAllowancePending) partnerAllowancePendingLine(entitlement.tier) else SEPARATE_ACCOUNTS,
             )
         }
+
+        // SUB-0 (UX-1): promo and admin plans are the viewer's alone (the partner benefit reads
+        // subscriptions only) and there is nothing to choose or link here, so promise neither.
+        entitlement.isIncludedGrant() ->
+            StorePartnerBenefitCopy(
+                headline = INCLUDED_PLAN_HEADLINE,
+                supporting = INCLUDED_PLAN_SUPPORTING,
+            )
+
+        ownPlanNotActiveYet ->
+            StorePartnerBenefitCopy(
+                headline = ONE_SUBSCRIPTION_HEADLINE,
+                supporting = OWN_PLAN_NOT_ACTIVE_SUPPORTING,
+            )
 
         else ->
             StorePartnerBenefitCopy(
@@ -148,10 +165,16 @@ internal fun partnerAllowancePendingLine(tier: String): String =
         "Your included Pineapple Like starts soon."
     }
 
+internal const val INCLUDED_PLAN_HEADLINE = "Your plan is included with your account"
+internal const val INCLUDED_PLAN_SUPPORTING = "It covers your account only."
+internal const val OWN_PLAN_NOT_ACTIVE_SUPPORTING = "Once your subscription is active, it covers a linked partner at no extra cost."
+
 private const val SEPARATE_ACCOUNTS = "Your accounts stay separate."
 private const val SOLO_LINE = "Solo? Every plan works just as well for one."
 
 private const val MAX_NAME_LENGTH = 20
+
+private fun SubscriptionEntitlementDto?.isIncludedGrant(): Boolean = this != null && tier != SubscriptionTier.FREE && (source == EntitlementSource.PROMO || source == EntitlementSource.ADMIN)
 
 private fun SubscriptionEntitlementDto?.isOwnPaidSubscription(): Boolean = this != null && source == EntitlementSource.OWN_SUBSCRIPTION && tier != SubscriptionTier.FREE
 

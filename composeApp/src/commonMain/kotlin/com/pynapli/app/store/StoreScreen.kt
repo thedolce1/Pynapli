@@ -109,6 +109,7 @@ private fun StoreScreenContent(
         StoreMessageRow(
             message = state.purchaseMessage,
             error = state.errorMessage.takeIf { state.tiers.isNotEmpty() },
+            onManageSubscription = onManageSubscription.takeIf { state.errorOffersManageSubscriptions && purchasesAvailable },
         )
 
         when {
@@ -152,6 +153,8 @@ private fun StoreScreenContent(
                             entitlement = state.entitlement,
                             onManageSubscription = onManageSubscription,
                             partnerLink = partnerLink,
+                            ownSubscription = state.ownSubscription,
+                            subscriptionPurchasePending = state.subscriptionPurchasePending,
                         )
                     }
 
@@ -164,7 +167,15 @@ private fun StoreScreenContent(
                     // The linked-partner benefit leads the plans (the Plans paywall focus lands here):
                     // one subscription covers both partners, worded for this viewer's link state.
                     item(key = "linked-partner-benefit") {
-                        StoreLinkedPartnerBenefitRow(copy = storePartnerBenefitCopy(state.entitlement, partnerLink, state.includedAllowancePending))
+                        StoreLinkedPartnerBenefitRow(
+                            copy =
+                                storePartnerBenefitCopy(
+                                    entitlement = state.entitlement,
+                                    partnerLink = partnerLink,
+                                    includedAllowancePending = state.includedAllowancePending,
+                                    ownPlanNotActiveYet = !state.hasPaidPlan && (state.ownSubscription != null || state.subscriptionPurchasePending),
+                                ),
+                        )
                     }
 
                     item(key = "tiers-title") {
@@ -188,7 +199,20 @@ private fun StoreScreenContent(
                             onPurchaseTier = onPurchaseTier,
                             purchasesAvailable = purchasesAvailable,
                             localizedPrices = state.localizedPrices,
+                            tierPurchaseBlocked = state.tierPurchaseBlocked,
+                            onManagePlan = onManageSubscription.takeIf { state.hasOwnSubscription },
                         )
+                    }
+
+                    // SUB-0: no in-app switch yet (Social and Select are separate store products).
+                    if (state.showsSwitchPlansNote(purchasesAvailable)) {
+                        item(key = "switch-plans-note") {
+                            Text(
+                                text = SWITCH_PLANS_LINE,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
                     }
 
                     if (state.premiumProducts.isNotEmpty()) {
@@ -223,6 +247,8 @@ private fun StoreScreenContent(
         }
     }
 }
+
+internal const val SWITCH_PLANS_LINE = "To switch plans, cancel in Google Play. You can pick a new plan when this one ends."
 
 // Google Play's subscription management page for this app (cancel, change plan, payment method).
 internal const val MANAGE_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscriptions?package=com.pynapli.app"

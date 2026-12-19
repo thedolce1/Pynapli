@@ -25,6 +25,7 @@ class ApiStoreRepository(
                 entitlement = entitlement,
                 activeBoostEndsAt = inventory.activeBoostEndsAt,
                 includedAllowancePending = inventory.includedAllowancePending,
+                ownSubscription = inventory.ownSubscription,
             ),
         )
     }
