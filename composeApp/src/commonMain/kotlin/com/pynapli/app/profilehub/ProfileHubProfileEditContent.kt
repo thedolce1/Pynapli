@@ -1,5 +1,10 @@
 package com.pynapli.app.profilehub
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -440,7 +445,13 @@ private fun BirthdateField(
             trailingIcon = if (locked) null else ({ Icon(Icons.Filled.CalendarMonth, contentDescription = null) }),
             supportingText = if (errorMessage == null && locked) "Contact support to change your birthdate" else null,
             errorText = errorMessage,
-            modifier = Modifier.fillMaxWidth().focusProperties { canFocus = false },
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .focusProperties { canFocus = false }
+                    // Screen readers get one stop: with an overlay it owns the name, the error and the action
+                    // (a read-only field's own click is a no-op); a locked field is announced as not editable.
+                    .then(if (locked) Modifier.semantics { disabled() } else Modifier.clearAndSetSemantics {}),
         )
         // A read-only field takes no click, so an overlay opens the picker for the whole field.
         // A locked (age-verified) birthdate has no overlay: nothing to pick.
@@ -451,7 +462,10 @@ private fun BirthdateField(
                         .matchParentSize()
                         .clip(PynapliShape.CardShape)
                         .handCursor()
-                        .clickable(onClickLabel = "Choose birthdate", role = Role.Button) { showPicker = true },
+                        .semantics {
+                            contentDescription = "Birthdate, " + (parsed?.let { formatBirthdate(it) } ?: "not set")
+                            if (errorMessage != null) error(errorMessage)
+                        }.clickable(onClickLabel = "Choose birthdate", role = Role.Button) { showPicker = true },
             )
         }
     }
