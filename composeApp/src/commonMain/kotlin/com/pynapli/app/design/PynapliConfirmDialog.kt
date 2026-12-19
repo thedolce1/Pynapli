@@ -51,7 +51,7 @@ fun PynapliConfirmDialog(
         dismissible = !isBusy,
         content =
             if (extraContent != null) {
-                { extraContent() }
+                @Composable { extraContent() }
             } else {
                 null
             },

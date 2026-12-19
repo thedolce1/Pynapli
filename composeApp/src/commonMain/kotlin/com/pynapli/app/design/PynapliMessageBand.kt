@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
  * hub's `ProfileHubMessageBand`: a full-width [PynapliShape.CardShape] band under the thing that
  * produced it, [PynapliColors.DangerContainer] with a [PynapliColors.Danger] border when [isError],
  * [PynapliColors.SuccessContainer] with [PynapliColors.SuccessBorder] otherwise, `bodyMedium`
- * [PynapliColors.TextPrimary] text. A tap anywhere on it calls [onDismiss].
+ * [PynapliColors.TextPrimary] text. A tap anywhere on it calls [onDismiss] (some callers pass a no-op).
  *
  * Use it for a result that must stay until read (a failed save, an error to act on); a passing
  * confirmation that can leave on its own is a [PynapliToastBus] toast instead.
@@ -42,7 +42,7 @@ fun PynapliMessageBand(
                     color = if (isError) PynapliColors.Danger else PynapliColors.SuccessBorder,
                     shape = PynapliShape.CardShape,
                 ).handCursor()
-                .clickable(onClickLabel = "Dismiss", onClick = onDismiss)
+                .clickable(onClick = onDismiss)
                 .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

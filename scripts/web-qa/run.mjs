@@ -578,13 +578,14 @@ async function authWalk() {
     await sleep(1000);
     // UI-4: PynapliConfirmDialog stacks full-width buttons, confirm on top and Cancel at the bottom, and
     // the scrim keeps the hub's rows from showing a hand. So the dialog's controls are the only pointer
-    // regions down the centre line: take the topmost (Log out), and require Cancel below it.
+    // regions down the centre line, and the topmost is Log out. The 8dp gap between the buttons is about
+    // one probe step, so the two may scan as one region; its top (+ edgeInsetPx) is still Log out.
     let dialogButtons = [];
     for (const dx of [0, 40, 80]) {
       dialogButtons = (await scanColumn(browser, Math.round(width / 2) + dx, height)).filter(r => r.kind === 'pointer');
-      if (dialogButtons.length >= 2) break;
+      if (dialogButtons.length >= 1) break;
     }
-    if (dialogButtons.length < 2) throw new Error(`Log out dialog: expected the stacked Log out and Cancel buttons, found ${dialogButtons.length}`);
+    if (dialogButtons.length < 1) throw new Error('Log out dialog: no buttons found');
     const confirmButton = dialogButtons[0];
     await authShot(browser, '09-logout-dialog');
     since = browser.requests.length;

@@ -253,7 +253,7 @@ disabled, the hand cursor built in.
 now calls it): `PynapliMessageBand(message, isError, onDismiss, modifier)`, a full-width `CardShape`
 band under the thing that produced the result. Error is `DangerContainer` with a `Danger` border,
 success is `SuccessContainer` with `SuccessBorder`; text is `bodyMedium` `TextPrimary`. A tap
-anywhere dismisses it (announced as "Dismiss"). Use it for results that must stay until read; use a
+anywhere calls `onDismiss`. Use it for results that must stay until read; use a
 toast for ones that can leave on their own.
 
 ## Sign-in provider buttons

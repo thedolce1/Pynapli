@@ -73,7 +73,7 @@ fun PynapliMenuItem(
         modifier = modifier.handCursor(enabled = enabled),
         leadingIcon =
             leadingIcon?.let { icon ->
-                { Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(PynapliMenuTokens.IconSize)) }
+                @Composable { Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(PynapliMenuTokens.IconSize)) }
             },
         enabled = enabled,
         colors =

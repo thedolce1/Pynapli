@@ -52,7 +52,7 @@ enum class PynapliButtonStyle { Primary, Secondary, Text, Dismissive, Destructiv
 
 /**
  * [Large] (48dp) is a full-width or stand-alone call to action; [Compact] (36dp) sits inline in a
- * row, a dialog or a floating card. Both reserve the 48dp touch target.
+ * row or a floating card (a dialog stacks Large, full-width actions). Both reserve the 48dp touch target.
  */
 enum class PynapliButtonSize { Large, Compact }
 
