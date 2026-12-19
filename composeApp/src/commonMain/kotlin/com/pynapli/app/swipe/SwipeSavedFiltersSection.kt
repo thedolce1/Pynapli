@@ -57,7 +57,7 @@ internal fun SavedSwipePresetsSection(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         state.items.forEach { dto ->
-            SwipeSheetChip(label = dto.name, active = false) { onApply(dto) }
+            SwipeSheetChip(label = dto.name, active = false, role = null) { onApply(dto) }
         }
     }
 }

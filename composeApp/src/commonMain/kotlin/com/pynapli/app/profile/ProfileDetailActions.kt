@@ -88,9 +88,10 @@ internal fun ProfileActions(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             OutlinedButton(
-                // UI-6: a firm confirm as the Spark goes out (silent on the web and desktop).
+                // UI-6: a press tick on tap; a Spark waits on the server and can be refused, so it never
+                // gets the sent confirm (silent on the web and desktop).
                 onClick = {
-                    haptics.confirm()
+                    haptics.press()
                     onSpark()
                 },
                 enabled = allowFlirts && !isSendingFlirt,

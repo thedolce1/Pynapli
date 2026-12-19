@@ -31,7 +31,7 @@ interface PynapliHaptics {
     /** A light tick on a Primary button press. */
     fun press() = Unit
 
-    /** A firm confirm: a message was sent, a Spark was sent. */
+    /** A firm confirm for an action that has gone through at once: a message was sent (it shows pending straight away). */
     fun confirm() = Unit
 }
 

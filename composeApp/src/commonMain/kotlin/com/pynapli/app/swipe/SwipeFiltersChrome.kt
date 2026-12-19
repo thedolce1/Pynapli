@@ -142,14 +142,16 @@ internal fun ComingSoonSection(message: String) {
 internal fun SwipeSheetChip(
     label: String,
     active: Boolean,
+    role: Role? = Role.Checkbox,
     onClick: () -> Unit,
 ) {
-    // A multi-select toggle, silent like the Grid sheet's chips (UI-6: haptics restrained in long sheets).
+    // A multi-select toggle by default (Role.RadioButton inside a selectableGroup() row for one-of rows, null for an
+    // action such as a saved preset), silent like the Grid sheet's chips (UI-6: haptics restrained in long sheets).
     PynapliPill(
         text = label,
         selected = active,
         onClick = onClick,
-        selectionRole = Role.Checkbox,
+        selectionRole = role,
         hapticFeedback = false,
     )
 }

@@ -361,7 +361,7 @@ toggle chips are `PynapliPill` with a `selectionRole`. Feature code never calls 
 - **Haptics** (`PynapliHaptics.toggle` / `press` / `confirm`, no-ops by default, so silent on the web
   and the desktop shell): a light tick when a switch, checkbox or toggle chip changes (not on
   re-tapping the chosen one-of chip), a tick on a `PynapliButton` Primary press, and a confirm on
-  message send and Spark. The long Grid and Swipe filter sheets' chips pass `hapticFeedback = false`;
+  message send (Spark gets the press tick: it waits on the server and can be refused). The long Grid and Swipe filter sheets' chips pass `hapticFeedback = false`;
   their dealbreaker Lock still ticks. Android follows the system touch-feedback setting (TOGGLE_ON/OFF
   from API 34, CLOCK_TICK below); iOS uses Compose's ToggleOn/Off, SegmentTick and Confirm.
 - **Guard:** `scripts/check-compose-tokens.ps1` prints a warn-only list of material3 `Switch`,
@@ -480,7 +480,7 @@ with `animateItem` on a hide's backfill and a filter answer, and jump in place u
 - [x] Activity rows support gating.
 - [x] Message bubbles support consent-tap media reveal (`POST /v1/messages/{id}/reveal`) and view-once photos (MC-VO: a compact tile, never sized from the photo; the full-screen secure `PynapliSheet` viewer with a 10-second countdown opens through `POST /v1/messages/{id}/view-once/open`).
 - [x] Avatar opens the profile hub; unified header system (`PynapliScreenHeader.kt`).
-- [x] Every modal goes through `PynapliSheet.kt`; every dialog through `PynapliDialog` / `PynapliConfirmDialog`, every popup menu through `PynapliMenu` (UI-4). Every switch, checkbox, slider and toggle chip through `PynapliControls.kt` / `PynapliPill` (UI-6).
+- [x] Every modal goes through `PynapliSheet.kt`; every dialog through `PynapliDialog` / `PynapliConfirmDialog`, every popup menu through `PynapliMenu` (UI-4). Every switch, checkbox and slider through `PynapliControls.kt`, and the Grid and Swipe filter sheets, Tonight, Safety and view-once toggle chips through `PynapliPill` with a `selectionRole` (UI-6); the remaining toggle pills (Activity tabs, Tonight map/list and intent, venue kinds, check-in delays, Psync deck size, gender and profile-edit chips) get their roles in their surface slices.
 - [x] One app-wide toast (`PynapliToast.kt`) and one inline message band (`PynapliMessageBand.kt`) (UI-4).
 - [ ] Partial: one text input (`PynapliTextField.kt`, UI-5) on auth, onboarding, profile hub, saved filters, Swipe, the profile composer, Travel and Hide from people you know; the chat composer (UI-18) and Tonight/Safety/Venue forms (UI-22) still use the stock field.
 - [ ] Partial: per-tab state is retained in state holders; full navigation regression coverage is

@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliRangeSlider
 import com.pynapli.app.design.PynapliSlider
@@ -177,14 +179,14 @@ internal fun VerifiedModeSection(
 ) {
     // Three mutually exclusive options per FILTERS_SPEC L344-352.
     val noPreference = !verifiedOnly && !verifiedPreferred
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SwipeSheetChip(label = "Verified only", active = verifiedOnly) {
+    Row(modifier = Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SwipeSheetChip(label = "Verified only", active = verifiedOnly, role = Role.RadioButton) {
             onChange(true, false)
         }
-        SwipeSheetChip(label = "Prefer verified", active = verifiedPreferred && !verifiedOnly) {
+        SwipeSheetChip(label = "Prefer verified", active = verifiedPreferred && !verifiedOnly, role = Role.RadioButton) {
             onChange(false, true)
         }
-        SwipeSheetChip(label = "Any", active = noPreference) {
+        SwipeSheetChip(label = "Any", active = noPreference, role = Role.RadioButton) {
             onChange(false, false)
         }
     }
