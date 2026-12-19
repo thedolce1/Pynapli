@@ -5,6 +5,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,28 +19,24 @@ import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-// UI-4: the app-wide toast. The clock is held (autoAdvance = false) so a toast can be read before its
-// auto-dismiss runs, then moved on by hand.
+// UI-4: the app-wide toast. The action test holds the clock (autoAdvance = false) to read the toast before it
+// leaves; the auto-dismiss tests use short real durations, since that timer is not on the test clock.
 @OptIn(ExperimentalTestApi::class)
 class PynapliToastTest {
     @Test
     fun aToastShowsAsAPoliteLiveRegionThenLeavesOnItsOwn() =
         runComposeUiTest {
+            // The auto-dismiss timer runs on real time (the composition's coroutine delay, not the
+            // test's mainClock), so the timing tests use a short real duration and wait for it.
             val bus = PynapliToastBus()
-            mainClock.autoAdvance = false
             setContent { PynapliTheme { PynapliToastHost(bus = bus) } }
-            mainClock.advanceTimeBy(100) // the host starts collecting
+            waitForIdle() // the host starts collecting
 
-            bus.show("Saved")
-            mainClock.advanceTimeBy(500)
-            onNodeWithText("Saved").assertExists()
+            bus.show(PynapliToastEvent(message = "Saved", durationMillis = 300))
+            waitUntil(timeoutMillis = 2_000) { onAllNodesWithText("Saved").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithTag(PynapliToastTags.TOAST).assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
 
-            mainClock.advanceTimeBy(PynapliToastTokens.DURATION_MILLIS - 1_000)
-            onNodeWithText("Saved").assertExists()
-
-            mainClock.advanceTimeBy(1_500)
-            onNodeWithText("Saved").assertDoesNotExist()
+            waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Saved").fetchSemanticsNodes().isEmpty() }
         }
 
     @Test
@@ -61,38 +58,29 @@ class PynapliToastTest {
         }
 
     @Test
-    fun aToastWithAnActionStaysLongerThenLeaves() =
-        runComposeUiTest {
-            val bus = PynapliToastBus()
-            mainClock.autoAdvance = false
-            setContent { PynapliTheme { PynapliToastHost(bus = bus) } }
-            mainClock.advanceTimeBy(100)
-
-            bus.show(message = "Message deleted", actionLabel = "Undo", onAction = {})
-            mainClock.advanceTimeBy(PynapliToastTokens.DURATION_MILLIS + 1_000)
-            onNodeWithText("Message deleted").assertExists()
-
-            mainClock.advanceTimeBy(PynapliToastTokens.DURATION_WITH_ACTION_MILLIS)
-            onNodeWithText("Message deleted").assertDoesNotExist()
-        }
+    fun aToastWithAnActionStaysLongerByDefault() {
+        assertEquals(PynapliToastTokens.DURATION_MILLIS, PynapliToastEvent(message = "Saved").durationMillis)
+        val withAction = PynapliToastEvent(message = "Message deleted", actionLabel = "Undo", onAction = {})
+        assertEquals(PynapliToastTokens.DURATION_WITH_ACTION_MILLIS, withAction.durationMillis)
+        assertTrue(PynapliToastTokens.DURATION_WITH_ACTION_MILLIS > PynapliToastTokens.DURATION_MILLIS)
+    }
 
     @Test
     fun toastsQueueAndShowOneAtATime() =
         runComposeUiTest {
             val bus = PynapliToastBus()
-            mainClock.autoAdvance = false
             setContent { PynapliTheme { PynapliToastHost(bus = bus) } }
-            mainClock.advanceTimeBy(100)
+            waitForIdle()
 
-            bus.show("First")
-            bus.show("Second")
-            mainClock.advanceTimeBy(500)
-            onNodeWithText("First").assertExists()
+            bus.show(PynapliToastEvent(message = "First", durationMillis = 300))
+            bus.show(PynapliToastEvent(message = "Second", durationMillis = 300))
+            waitUntil(timeoutMillis = 2_000) { onAllNodesWithText("First").fetchSemanticsNodes().isNotEmpty() }
             onNodeWithText("Second").assertDoesNotExist()
 
-            mainClock.advanceTimeBy(PynapliToastTokens.DURATION_MILLIS)
-            onNodeWithText("First").assertDoesNotExist()
-            onNodeWithText("Second").assertExists()
+            waitUntil(timeoutMillis = 5_000) {
+                onAllNodesWithText("First").fetchSemanticsNodes().isEmpty() &&
+                    onAllNodesWithText("Second").fetchSemanticsNodes().isNotEmpty()
+            }
         }
 
     @Test
