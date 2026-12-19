@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -28,6 +26,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliMenu
+import com.pynapli.app.design.PynapliMenuItem
 import com.pynapli.app.design.handCursor
 import com.pynapli.app.design.icons.Icons
 import com.pynapli.app.design.icons.filled.MoreVert
@@ -68,63 +68,63 @@ internal fun ConversationOverflowButton(
                 modifier = Modifier.size(20.dp),
             )
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        PynapliMenu(expanded = open, onDismissRequest = { open = false }) {
             if (items.isEmpty() && onUnmatch == null && safetyMenu == null && leave == null) {
-                DropdownMenuItem(
-                    text = { Text(if (menu.isLoading) "Loading…" else "Nothing here right now") },
+                PynapliMenuItem(
+                    text = if (menu.isLoading) "Loading…" else "Nothing here right now",
                     onClick = {},
                     enabled = false,
-                    modifier = Modifier.handCursor(enabled = false),
                 )
             }
             items.forEach { item ->
-                DropdownMenuItem(
-                    text = { Text(item.label) },
+                PynapliMenuItem(
+                    text = item.label,
                     onClick = {
                         open = false
                         onMetInPerson(item.subjectUserId)
                     },
-                    modifier = Modifier.handCursor().testTag(MetInPersonTestTags.menuItem(item.subjectUserId)),
+                    modifier = Modifier.testTag(MetInPersonTestTags.menuItem(item.subjectUserId)),
                 )
             }
             if (onUnmatch != null) {
-                DropdownMenuItem(
-                    text = { Text("Unmatch") },
+                PynapliMenuItem(
+                    text = "Unmatch",
                     onClick = {
                         open = false
                         onUnmatch()
                     },
-                    modifier = Modifier.handCursor().testTag(ConversationTestTags.unmatchMenuItem),
+                    modifier = Modifier.testTag(ConversationTestTags.unmatchMenuItem),
                 )
             }
             if (safetyMenu != null) {
-                DropdownMenuItem(
-                    text = { Text("Block") },
+                PynapliMenuItem(
+                    text = "Block",
                     onClick = {
                         open = false
                         safetyMenu.onBlock()
                     },
-                    modifier = Modifier.handCursor().testTag(ConversationTestTags.blockMenuItem),
+                    destructive = true,
+                    modifier = Modifier.testTag(ConversationTestTags.blockMenuItem),
                 )
-                DropdownMenuItem(
-                    text = { Text("Report") },
+                PynapliMenuItem(
+                    text = "Report",
                     onClick = {
                         open = false
                         safetyMenu.onReport()
                     },
-                    modifier = Modifier.handCursor().testTag(ConversationTestTags.reportMenuItem),
+                    modifier = Modifier.testTag(ConversationTestTags.reportMenuItem),
                 )
             }
             if (leave != null) {
                 // While the leave request runs the item stays, disabled, saying so: a second confirm can't be made.
-                DropdownMenuItem(
-                    text = { Text(if (leave.isLeaving) "Leaving…" else "Leave chat") },
+                PynapliMenuItem(
+                    text = if (leave.isLeaving) "Leaving…" else "Leave chat",
                     onClick = {
                         open = false
                         leave.onLeave()
                     },
                     enabled = !leave.isLeaving,
-                    modifier = Modifier.handCursor(enabled = !leave.isLeaving).testTag(ConversationTestTags.leaveMenuItem),
+                    modifier = Modifier.testTag(ConversationTestTags.leaveMenuItem),
                 )
             }
         }

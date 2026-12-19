@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -38,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.pynapli.app.design.PynapliBottomSheet
 import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliColors
+import com.pynapli.app.design.PynapliMenu
+import com.pynapli.app.design.PynapliMenuItem
 import com.pynapli.app.design.PynapliPill
 import com.pynapli.app.design.PynapliSectionTitle
 import com.pynapli.app.design.PynapliShape
@@ -256,15 +256,15 @@ private fun VenueRow(
             ) {
                 Icon(Icons.Filled.MoreVert, contentDescription = "More for ${venue.name}", tint = PynapliColors.TextSecondary, modifier = Modifier.size(18.dp))
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                DropdownMenuItem(
-                    text = { Text(if (reported) "Reported closed" else "Report closed") },
+            PynapliMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                PynapliMenuItem(
+                    text = if (reported) "Reported closed" else "Report closed",
                     enabled = !reported,
                     onClick = {
                         menuOpen = false
                         onReportClosed()
                     },
-                    modifier = Modifier.testTag(VenueSheetTags.reportClosed(venue.venueId)).handCursor(enabled = !reported),
+                    modifier = Modifier.testTag(VenueSheetTags.reportClosed(venue.venueId)),
                 )
             }
         }
