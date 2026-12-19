@@ -49,12 +49,14 @@ self.addEventListener('install', (event) => {
     caches
       .open(CACHE)
       .then((cache) =>
-        cache.addAll(CORE).then(() =>
+        // cache: 'reload' skips the browser's HTTP cache (Firebase serves a 1 h max-age by default), so
+        // the worker never precaches a pre-deploy index.html as its offline fallback.
+        cache.addAll(CORE.map((url) => new Request(url, { cache: 'reload' }))).then(() =>
           // Best-effort: one font failing must not stop the new worker installing; the app
           // falls back to the default face when a font cannot be had.
           Promise.all(
             FONTS.map((url) =>
-              fetch(url)
+              fetch(url, { cache: 'reload' })
                 .then((response) => {
                   if (cacheable(new Request(url), response)) return cache.put(url, response);
                 })
@@ -92,7 +94,9 @@ self.addEventListener('fetch', (event) => {
 
   if (url.pathname === ENTRY_SCRIPT) {
     event.respondWith(
-      fetch(request)
+      // no-cache revalidates with the server even inside the HTTP cache's max-age, so a fresh
+      // index.html is not paired with an hour-old entry script.
+      fetch(request, { cache: 'no-cache' })
         .then((response) => {
           store(request, response);
           return response;

@@ -195,8 +195,10 @@
             }
 
             var painted = false;
-            function removeBoot() {
+            function removeBoot(reason) {
                 painted = true;
+                // Records how the splash lifted (painted / backstop / mount) for web QA.
+                if (!window.__pynapliSplashLiftedBy) window.__pynapliSplashLiftedBy = reason;
                 var boot = el('pynapli-boot');
                 if (boot && boot.parentNode) boot.parentNode.removeChild(boot);
             }
@@ -224,14 +226,14 @@
                 clearTimeout(failTimer);
                 setState({});
                 if (painted || window.__pynapliHoldsSplash !== true) {
-                    removeBoot();
+                    removeBoot('mount');
                     return;
                 }
                 var boot = el('pynapli-boot');
                 if (boot) boot.classList.add('is-covering');
-                setTimeout(removeBoot, PAINT_BACKSTOP_MS);
+                setTimeout(function () { removeBoot('backstop'); }, PAINT_BACKSTOP_MS);
             }
-            window.addEventListener('pynapli-painted', removeBoot);
+            window.addEventListener('pynapli-painted', function () { removeBoot('painted'); });
 
             /*
              * Positive probe for the WasmGC proposal: a type section holding a struct with zero

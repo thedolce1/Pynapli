@@ -10,7 +10,7 @@
         "headers": [
           {
             "key": "Content-Security-Policy",
-            "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Khx6IeEmqswBRGBN2I+nDevDkQ6y9y4JmXrLgfzozRc=' 'sha256-KfP0dxzvwxTNN2ECOWU0oyS1eB3yXpXCAwpcvbGUWTw=' https://accounts.google.com/gsi/client https://appleid.cdn-apple.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/ https://appleid.apple.com; connect-src 'self' https://api.pynapli.com wss://api.pynapli.com https://storage.googleapis.com https://accounts.google.com/gsi/ https://appleid.apple.com https://tiles.pynapli.com; img-src 'self' data: blob: https://storage.googleapis.com; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+            "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-Khx6IeEmqswBRGBN2I+nDevDkQ6y9y4JmXrLgfzozRc=' 'sha256-jdErK6Km5Uk0yYOUk+UIOTEGsvDFVSorgsiGvWOmRAc=' https://accounts.google.com/gsi/client https://appleid.cdn-apple.com; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/ https://appleid.apple.com; connect-src 'self' https://api.pynapli.com wss://api.pynapli.com https://storage.googleapis.com https://accounts.google.com/gsi/ https://appleid.apple.com https://tiles.pynapli.com; img-src 'self' data: blob: https://storage.googleapis.com; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
           },
           {
             "key": "Strict-Transport-Security",
@@ -20,6 +20,14 @@
           { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
           { "key": "Cross-Origin-Opener-Policy", "value": "same-origin-allow-popups" }
         ]
+      },
+      {
+        "source": "/@(index.html|pynapli.js|sw.js|manifest.webmanifest)",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
+      },
+      {
+        "source": "**/!(*.*)",
+        "headers": [{ "key": "Cache-Control", "value": "no-cache" }]
       }
     ]
   }

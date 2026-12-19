@@ -89,9 +89,15 @@ async function surfaces(viewport) {
     const at = await browser.waitForPath('/grid');
     check(`${viewport}: /grid loads signed in`, at === '/grid', `pathname=${at}`);
     // UI-2: the bundle opts in to holding the boot splash until its first branded paint, and the
-    // splash (which absorbs taps while held) is gone well before BOOT_MS.
-    const boot = await browser.evaluate(`JSON.stringify({ holds: window.__pynapliHoldsSplash === true, splash: !!document.getElementById('pynapli-boot') })`);
-    check(`${viewport}: boot splash lifted after first paint`, boot === JSON.stringify({ holds: true, splash: false }), `state=${boot}`);
+    // splash (which absorbs taps while held) must lift on that paint event, not on the 5 s backstop
+    // or at mount (index.html records which in __pynapliSplashLiftedBy).
+    let boot = '';
+    for (let i = 0; i < 20; i++) {
+      boot = await browser.evaluate(`JSON.stringify({ holds: window.__pynapliHoldsSplash === true, splash: !!document.getElementById('pynapli-boot'), liftedBy: window.__pynapliSplashLiftedBy || null })`);
+      if (!JSON.parse(boot).splash) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    check(`${viewport}: boot splash lifted after first paint`, boot === JSON.stringify({ holds: true, splash: false, liftedBy: 'painted' }), `state=${boot}`);
     if (viewport === viewports[0]) {
       // The app loads these exact paths (and sw.js precaches them). The server answers unknown paths
       // with index.html, which the app would silently replace with the fallback face, so check the
