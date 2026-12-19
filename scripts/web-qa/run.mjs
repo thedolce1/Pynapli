@@ -92,6 +92,19 @@ async function surfaces(viewport) {
     // splash (which absorbs taps while held) is gone well before BOOT_MS.
     const boot = await browser.evaluate(`JSON.stringify({ holds: window.__pynapliHoldsSplash === true, splash: !!document.getElementById('pynapli-boot') })`);
     check(`${viewport}: boot splash lifted after first paint`, boot === JSON.stringify({ holds: true, splash: false }), `state=${boot}`);
+    if (viewport === viewports[0]) {
+      // The app loads these exact paths (and sw.js precaches them). The server answers unknown paths
+      // with index.html, which the app would silently replace with the fallback face, so check the
+      // bytes are TrueType rather than that the request succeeded.
+      const fonts = ['regular', 'medium', 'semibold', 'bold'].map(w => `/composeResources/com.pynapli.app.resources/font/manrope_${w}.ttf`);
+      const served = await browser.send('Runtime.evaluate', {
+        expression: `Promise.all(${JSON.stringify(fonts)}.map(u => fetch(u).then(r => r.arrayBuffer()).then(b => b.byteLength > 1024 && new DataView(b).getUint32(0) === 0x00010000).catch(() => false))).then(a => a.join(','))`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      const result = served.result?.result?.value;
+      check('Manrope font files served at their resource paths', result === 'true,true,true,true', `ttf=${result}`);
+    }
     await shot(browser, viewport, 'grid');
     for (const route of ['/swipe', '/activity', '/messages', '/profile', '/store']) {
       await browser.pushRoute(route);
