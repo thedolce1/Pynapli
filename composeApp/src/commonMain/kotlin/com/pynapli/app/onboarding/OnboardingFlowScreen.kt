@@ -18,7 +18,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -56,6 +55,7 @@ import coil3.compose.AsyncImage
 import com.pynapli.app.auth.autofillContentType
 import com.pynapli.app.auth.backspaceMovesTo
 import com.pynapli.app.auth.rememberAutoFocusRequester
+import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.PynapliMaxWidthColumn
 import com.pynapli.app.design.PynapliMotion
@@ -928,21 +928,14 @@ private fun SubmittingButton(
     onClick: () -> Unit,
     enabled: Boolean = true,
 ) {
-    Button(
+    // The loading state keeps the button's size, so the step doesn't jump while a request runs.
+    PynapliButton(
+        text = text,
         onClick = onClick,
-        enabled = enabled && !isSubmitting,
-        modifier = Modifier.fillMaxWidth().handCursor(enabled = enabled && !isSubmitting),
-    ) {
-        if (isSubmitting) {
-            CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.onPrimary,
-                strokeWidth = 2.dp,
-                modifier = Modifier.padding(vertical = 2.dp),
-            )
-        } else {
-            Text(text)
-        }
-    }
+        modifier = Modifier.fillMaxWidth(),
+        enabled = enabled,
+        isLoading = isSubmitting,
+    )
 }
 
 @Composable

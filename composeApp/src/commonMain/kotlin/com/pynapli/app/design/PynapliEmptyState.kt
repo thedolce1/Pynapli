@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,12 +45,11 @@ fun PynapliEmptyState(
 ) {
     PynapliStatusBlock(icon = icon, title = title, modifier = modifier, subtitle = subtitle) {
         if (actionLabel != null && onAction != null) {
-            Button(
+            PynapliButton(
+                text = actionLabel,
                 onClick = onAction,
-                modifier = Modifier.padding(top = 16.dp).handCursor(),
-            ) {
-                Text(text = actionLabel)
-            }
+                modifier = Modifier.padding(top = 16.dp),
+            )
         }
     }
 }
@@ -72,17 +70,12 @@ fun PynapliErrorState(
 ) {
     PynapliStatusBlock(icon = icon, title = title, modifier = modifier, subtitle = message) {
         if (onRetry != null) {
-            Button(
+            PynapliButton(
+                text = retryLabel,
                 onClick = onRetry,
-                modifier = Modifier.padding(top = 16.dp).handCursor(),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Refresh,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Text(text = retryLabel, modifier = Modifier.padding(start = 6.dp))
-            }
+                modifier = Modifier.padding(top = 16.dp),
+                leadingIcon = Icons.Filled.Refresh,
+            )
         }
     }
 }

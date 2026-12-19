@@ -68,6 +68,32 @@ object PynapliHeaderTokens {
 }
 
 /**
+ * `PynapliButton` tokens (design/PynapliButton.kt, docs/DESIGN_SPEC.md "Buttons"). Heights are
+ * minimums, so a label still fits at large font scales. [LargeHeight] matches the sign-in provider
+ * buttons (`PynapliSocialButton`); a [CompactHeight] button still reserves the 48dp touch target
+ * ([PynapliLayout.MinTouchTarget]) around its 36dp visual.
+ *
+ * The state-layer alphas are the only alpha a button uses: hover, focus and press tint the fill
+ * with the label colour at these strengths (the Material 3 state-layer values). Disabled is not an
+ * alpha; it swaps to the disabled colour tokens in PynapliButton.kt.
+ */
+object PynapliButtonTokens {
+    val LargeHeight = 48.dp
+    val CompactHeight = 36.dp
+    val LargeHorizontalPadding = 20.dp
+    val CompactHorizontalPadding = 14.dp
+    val TextHorizontalPadding = 12.dp // Text/Dismissive: no container, so less inset
+    val BorderWidth = 1.dp
+    val IconSize = 18.dp
+    val IconGap = 8.dp
+    val SpinnerSize = 20.dp
+    val SpinnerStrokeWidth = 2.dp
+    const val HOVER_STATE_LAYER_ALPHA = 0.08f
+    const val FOCUS_STATE_LAYER_ALPHA = 0.10f
+    const val PRESSED_STATE_LAYER_ALPHA = 0.10f
+}
+
+/**
  * Corner radii, mirroring the handoff's radius vocabulary (`Pynapli-Handoff/components`).
  *
  * The handoff uses four values with distinct jobs, and the distinction between [Photo] and [Card]

@@ -11,8 +11,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -40,6 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.pynapli.app.design.PynapliButton
 import com.pynapli.app.design.PynapliContentWidth
 import com.pynapli.app.design.PynapliMaxWidthColumn
 import com.pynapli.app.design.PynapliPasswordVisibilityToggle
@@ -277,27 +276,18 @@ fun AuthScreen(
 
         Spacer(modifier = Modifier.height(22.dp))
 
-        Button(
+        // The loading state keeps the button's size, so nothing below it jumps while a request runs.
+        PynapliButton(
+            text =
+                when {
+                    !resetting -> "Sign in"
+                    state.resetCodeSent -> "Set new password"
+                    else -> "Send code"
+                },
             onClick = onSubmit,
-            enabled = !state.isSubmitting,
-            modifier = Modifier.fillMaxWidth().handCursor(enabled = !state.isSubmitting),
-        ) {
-            if (state.isSubmitting) {
-                CircularProgressIndicator(
-                    color = MaterialTheme.colorScheme.onPrimary,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier.padding(vertical = 2.dp),
-                )
-            } else {
-                Text(
-                    when {
-                        !resetting -> "Sign in"
-                        state.resetCodeSent -> "Set new password"
-                        else -> "Send code"
-                    },
-                )
-            }
-        }
+            modifier = Modifier.fillMaxWidth(),
+            isLoading = state.isSubmitting,
+        )
 
         if (resetting && state.resetCodeSent) {
             TextButton(
